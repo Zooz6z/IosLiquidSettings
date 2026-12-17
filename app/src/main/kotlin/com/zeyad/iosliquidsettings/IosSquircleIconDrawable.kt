@@ -11,16 +11,17 @@ import android.graphics.Shader
 import android.graphics.drawable.Drawable
 
 /**
- * Authentic iOS 26/27 Squircle Settings tile with vertical gradient, top Liquid Glass
- * specular rim, and razor-sharp Apple SF-Symbol Canvas vector glyph (never white-boxed).
+ * Studio-grade iOS 26/27 Squircle Settings icon tile with authentic Apple gradients,
+ * top specular rim, and precision 24x24 filled SVG SF-Symbol glyph.
  */
 class IosSquircleIconDrawable(
-    private val glyphType: IosSfIcons.GlyphType,
+    private val iconKind: SvgPathRenderer.IconKind,
     private val topColor: Int,
     private val bottomColor: Int
 ) : Drawable() {
 
     private val rect = RectF()
+    private val glyphRect = RectF()
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
     }
@@ -46,11 +47,11 @@ class IosSquircleIconDrawable(
         )
         canvas.drawRoundRect(rect, radius, radius, bgPaint)
 
-        // Subtle iOS 26 Liquid Glass inner top rim highlight
+        // Subtle iOS 26 Liquid Glass inner top specular highlight
         rimPaint.shader = LinearGradient(
             rect.left, rect.top, rect.left, rect.bottom,
-            Color.argb(135, 255, 255, 255),
-            Color.argb(20, 255, 255, 255),
+            Color.argb(140, 255, 255, 255),
+            Color.argb(18, 255, 255, 255),
             Shader.TileMode.CLAMP
         )
         val inset = 0.8f
@@ -64,8 +65,9 @@ class IosSquircleIconDrawable(
             rimPaint
         )
 
-        // Render pure crisp vector SF-Symbol glyph centered inside the tile
-        IosSfIcons.drawGlyph(canvas, glyphType, rect.centerX(), rect.centerY(), side * 0.72f)
+        val pad = side * 0.19f
+        glyphRect.set(rect.left + pad, rect.top + pad, rect.right - pad, rect.bottom - pad)
+        SvgPathRenderer.drawIcon(canvas, iconKind, glyphRect)
     }
 
     override fun setAlpha(alpha: Int) {

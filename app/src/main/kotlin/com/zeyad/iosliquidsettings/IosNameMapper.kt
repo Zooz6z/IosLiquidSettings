@@ -4,18 +4,20 @@ import android.graphics.Color
 import java.util.Locale
 
 /**
- * v2.0 Authentic iPhone 18 Pro Max (iOS 26.5) Settings Name & Spec Mapper.
- * Covers main Settings, every sub-page (Wi-Fi, Bluetooth, Lock Screen, Battery, About iPhone),
- * and full UI-level iPhone 18 Pro Max hardware spoofing inside com.android.settings.
+ * v3.0 Zeyad 18 Pro Max (iOS 26 • Powered by Zeyad) Name & Spec Mapper.
+ * Keeps all iPhone 18 Pro Max flagship specs (Apple A20 Pro, 12 GB Unified, iOS 26.5)
+ * while branding the device name cleanly as "Zeyad 18 Pro Max".
  */
 object IosNameMapper {
 
+    const val DEVICE_MODEL_NAME = "Zeyad 18 Pro Max"
+
     private val exactMapEn: Map<String, String> = mapOf(
         // Main Settings
-        "about phone" to "About iPhone",
-        "my device" to "iPhone",
-        "xiaomi hyperos" to "iOS 26.5",
-        "hyperos" to "iOS 26.5",
+        "about phone" to "About",
+        "my device" to DEVICE_MODEL_NAME,
+        "xiaomi hyperos" to "iOS 26",
+        "hyperos" to "iOS 26",
         "system apps updater" to "Software Update",
         "system update" to "Software Update",
         "mobile networks" to "Cellular",
@@ -58,7 +60,7 @@ object IosNameMapper {
         "accounts & sync" to "iCloud & Accounts",
         "accounts and backup" to "iCloud & Backup",
         "location" to "Location Services",
-        "storage" to "iPhone Storage",
+        "storage" to "Storage",
         "developer options" to "Developer",
         "search settings" to "Search",
         "search in settings" to "Search",
@@ -95,7 +97,7 @@ object IosNameMapper {
         "battery protection" to "Battery Health & Charging",
         "additional features" to "Battery Insights",
 
-        // Inner Sub-Pages: About iPhone (iPhone 18 Pro Max)
+        // Inner Sub-Pages: About (Zeyad 18 Pro Max)
         "os version" to "iOS Version",
         "android version" to "Model Name",
         "android security update" to "Model Number",
@@ -111,8 +113,8 @@ object IosNameMapper {
     )
 
     private val exactMapAr: Map<String, String> = mapOf(
-        "حول الهاتف" to "حول الـ iPhone",
-        "جهازي" to "الـ iPhone",
+        "حول الهاتف" to "حول",
+        "جهازي" to DEVICE_MODEL_NAME,
         "محدث تطبيقات النظام" to "تحديث البرامج",
         "تحديث تطبيقات النظام" to "تحديث البرامج",
         "تحديث النظام" to "تحديث البرامج",
@@ -146,11 +148,11 @@ object IosNameMapper {
         "الميزات الخاصة" to "تعدد المهام والإيماءات",
         "حساب xiaomi" to "حساب Apple",
         "حساب شاومي" to "حساب Apple",
-        "تسجيل الدخول إلى حساب xiaomi" to "تسجيل الدخول إلى iPhone",
+        "تسجيل الدخول إلى حساب xiaomi" to "تسجيل الدخول إلى جهازك",
         "الحسابات والمزامنة" to "iCloud والحسابات",
         "الموقع" to "خدمات الموقع",
         "إمكانية الوصول" to "تسهيلات الاستخدام",
-        "التخزين" to "مساحة تخزين iPhone",
+        "التخزين" to "مساحة التخزين",
         "خيارات المطور" to "المطور",
         "البحث في الإعدادات" to "بحث",
         "سحابة xiaomi" to "iCloud",
@@ -179,29 +181,22 @@ object IosNameMapper {
         exactMapEn[key]?.let { if (it != trimmed) return it }
         exactMapAr[key]?.let { if (it != trimmed) return it }
 
-        // Dynamic iPhone 18 Pro Max spoofing for About Phone values
-        return mapSpoofedDeviceValue(trimmed, key)
+        return mapSpoofedDeviceValue(key)
     }
 
-    private fun mapSpoofedDeviceValue(trimmed: String, key: String): String? {
+    private fun mapSpoofedDeviceValue(key: String): String? {
         return when {
-            // Device models -> iPhone 18 Pro Max
             key.startsWith("xiaomi ") || key.startsWith("redmi ") || key.startsWith("poco ") ->
-                "iPhone 18 Pro Max"
-            // HyperOS build strings (e.g. 4.0.2.0 or 4.0.2.0.XOFMIXM.D02)
+                DEVICE_MODEL_NAME
             key.matches(Regex("^\\d+\\.\\d+\\.\\d+\\.\\d+(\\.[a-z0-9.]+)?$")) ->
-                if (key.length <= 10) "26.5" else "26.5 (23F80)"
-            // Android version string (e.g. 17 CP2A.260605.016)
+                if (key.length <= 10) "26.5 • Powered by Zeyad" else "26.5 (23F80)"
             key.startsWith("17 cp") || key.startsWith("16 ") || key.startsWith("15 ") || key.contains("cp2a") ->
-                "iPhone 18 Pro Max"
-            // Security patch date -> Apple Model Number
+                DEVICE_MODEL_NAME
             key.matches(Regex("^202[4-9]-\\d{2}-\\d{2}$")) ->
                 "MYX93LL/A"
-            // MediaTek / Snapdragon CPU strings -> Apple A20 Pro
             key.contains("mediatek") || key.contains("helio") || key.contains("dimensity") ||
                 key.contains("snapdragon") || key.contains("octa-core") ->
                 "Apple A20 Pro (2nm)"
-            // RAM strings (e.g. 8.0+4.0 GB or 8.0 GB) -> 12 GB Unified
             key.matches(Regex("^\\d+(\\.\\d+)?(\\s*\\+\\s*\\d+(\\.\\d+)?)?\\s*gb$")) ->
                 "12 GB Unified"
             else -> null
@@ -239,7 +234,7 @@ object IosNameMapper {
                 Pair(Color.parseColor("#6E6CE8"), Color.parseColor("#5856D6"))
             k.contains("screen time") || k.contains("wellbeing") || k.contains("مدة استخدام") ->
                 Pair(Color.parseColor("#6E6CE8"), Color.parseColor("#5856D6"))
-            k.contains("general") || k.contains("about") || k.contains("iphone") || k.contains("software") ||
+            k.contains("general") || k.contains("about") || k.contains("zeyad 18") || k.contains("software") ||
                 k.contains("storage") || k.contains("عام") || k.contains("حول") || k.contains("تحديث") ->
                 Pair(Color.parseColor("#9C9CA3"), Color.parseColor("#808087"))
             k.contains("display") || k.contains("brightness") || k.contains("شاشة العرض") ->
