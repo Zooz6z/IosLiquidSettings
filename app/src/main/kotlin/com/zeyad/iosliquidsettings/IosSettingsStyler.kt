@@ -977,24 +977,31 @@ object IosSettingsStyler {
             row.background = cardBg
             row.setTag(TAG_IOS_CONNECTED_BG, cardBg)
 
-            val compactVPad = dp(ctx, 11f).toInt()
-            row.minimumHeight = dp(ctx, 50f).toInt()
-            row.setPadding(row.paddingLeft, compactVPad, row.paddingRight, compactVPad)
+            val exactRowH = dp(ctx, 54f).toInt()
+            row.minimumHeight = exactRowH
+            row.setPadding(row.paddingLeft, 0, row.paddingRight, 0)
             row.layoutParams?.let { lp ->
-                if (lp.height > dp(ctx, 56f).toInt()) {
-                    lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                if (lp.height != exactRowH) {
+                    lp.height = exactRowH
                     row.layoutParams = lp
                 }
             }
             if (row is ViewGroup) {
-                for (i in 0 until row.childCount) {
-                    val child = row.getChildAt(i)
-                    if (child is ViewGroup) {
+                if (row is LinearLayout) row.gravity = Gravity.CENTER_VERTICAL
+                fun flattenVerticalPadding(vg: ViewGroup) {
+                    for (i in 0 until vg.childCount) {
+                        val child = vg.getChildAt(i)
                         child.minimumHeight = 0
-                        child.setPadding(child.paddingLeft, dp(ctx, 2f).toInt(), child.paddingRight, dp(ctx, 2f).toInt())
+                        if (child is ViewGroup) {
+                            child.setPadding(child.paddingLeft, 0, child.paddingRight, 0)
+                            if (child is LinearLayout) child.gravity = Gravity.CENTER_VERTICAL
+                            flattenVerticalPadding(child)
+                        }
                     }
                 }
+                flattenVerticalPadding(row)
             }
+            row.requestLayout()
 
             val primaryColor = if (dark) Color.WHITE else Color.parseColor("#000000")
             allTexts.forEachIndexed { idx, tv ->
