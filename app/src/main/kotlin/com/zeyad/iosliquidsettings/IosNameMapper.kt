@@ -4,9 +4,9 @@ import android.graphics.Color
 import java.util.Locale
 
 /**
- * v3.0 Zeyad 18 Pro Max (iOS 26 • Powered by Zeyad) Name & Spec Mapper.
- * Keeps all iPhone 18 Pro Max flagship specs (Apple A20 Pro, 12 GB Unified, iOS 26.5)
- * while branding the device name cleanly as "Zeyad 18 Pro Max".
+ * v4.0 Pixel-Matched iOS 26 Settings Name & Spec Mapper (Zeyad 18 Pro Max).
+ * - Uses authentic iOS 26 Title Case section headers ("Other Networks", "My Devices", "Other Devices").
+ * - Fixes RAM vs Chip spoofing so Memory always shows "12 GB Unified" and Chip shows "Apple A20 Pro (2nm)".
  */
 object IosNameMapper {
 
@@ -20,9 +20,9 @@ object IosNameMapper {
         "hyperos" to "iOS 26",
         "system apps updater" to "Software Update",
         "system update" to "Software Update",
-        "mobile networks" to "Cellular",
-        "sim cards & mobile networks" to "Cellular",
-        "sim cards and mobile networks" to "Cellular",
+        "mobile networks" to "Mobile Service",
+        "sim cards & mobile networks" to "Mobile Service",
+        "sim cards and mobile networks" to "Mobile Service",
         "portable hotspot" to "Personal Hotspot",
         "hotspot" to "Personal Hotspot",
         "more connectivity options" to "Personal Hotspot",
@@ -56,7 +56,7 @@ object IosNameMapper {
         "special features" to "Multitasking & Gestures",
         "xiaomi account" to "Apple Account",
         "mi account" to "Apple Account",
-        "sign in to your xiaomi account" to "Sign in to your iPhone",
+        "sign in to your xiaomi account" to "Sign in to access your iCloud data, the App Store, Apple services and more.",
         "accounts & sync" to "iCloud & Accounts",
         "accounts and backup" to "iCloud & Backup",
         "location" to "Location Services",
@@ -69,26 +69,26 @@ object IosNameMapper {
         "xiaomi cloud" to "iCloud",
         "mi cloud" to "iCloud",
 
-        // Inner Sub-Pages: Wi-Fi
-        "available networks" to "NETWORKS",
+        // Inner Sub-Pages: Wi-Fi (Exact iOS 26 Title Case)
+        "available networks" to "Other Networks",
         "add network" to "Other...",
-        "network acceleration" to "Auto-Join & Acceleration",
-        "more settings" to "MORE OPTIONS",
+        "network acceleration" to "Connectivity Assist",
+        "more settings" to "More Settings",
         "wi-fi assistant" to "Ask to Join Networks",
 
-        // Inner Sub-Pages: Bluetooth
-        "available devices" to "OTHER DEVICES",
-        "paired devices" to "MY DEVICES",
+        // Inner Sub-Pages: Bluetooth (Exact iOS 26 Title Case)
+        "available devices" to "Other Devices",
+        "paired devices" to "My Devices",
         "device name" to "Name",
 
         // Inner Sub-Pages: Lock Screen
         "sleep" to "Auto-Lock",
         "raise to wake" to "Raise to Wake",
-        "wake or turn off screen" to "DISPLAY & WAKE",
-        "customize lock screen" to "CUSTOMIZE",
+        "wake or turn off screen" to "Display & Wake",
+        "customize lock screen" to "Customize",
         "customize shortcuts" to "Lock Screen Shortcuts",
-        "others" to "CAMERA & CONTROLS",
-        "need other settings?" to "RELATED",
+        "others" to "Camera & Controls",
+        "need other settings?" to "Related",
         "launch camera" to "Swipe Left for Camera",
 
         // Inner Sub-Pages: Battery
@@ -148,7 +148,6 @@ object IosNameMapper {
         "الميزات الخاصة" to "تعدد المهام والإيماءات",
         "حساب xiaomi" to "حساب Apple",
         "حساب شاومي" to "حساب Apple",
-        "تسجيل الدخول إلى حساب xiaomi" to "تسجيل الدخول إلى جهازك",
         "الحسابات والمزامنة" to "iCloud والحسابات",
         "الموقع" to "خدمات الموقع",
         "إمكانية الوصول" to "تسهيلات الاستخدام",
@@ -156,8 +155,7 @@ object IosNameMapper {
         "خيارات المطور" to "المطور",
         "البحث في الإعدادات" to "بحث",
         "سحابة xiaomi" to "iCloud",
-        "الخدمات والتعليقات" to "الدعم و AppleCare",
-        "الشبكات المتاحة" to "الشبكات",
+        "الشبكات المتاحة" to "شبكات أخرى",
         "إضافة شبكة" to "أخرى...",
         "الأجهزة المتاحة" to "أجهزة أخرى",
         "اسم الجهاز" to "الاسم",
@@ -172,7 +170,7 @@ object IosNameMapper {
     fun mapName(raw: CharSequence?, isMainScreen: Boolean = true): String? {
         if (raw == null) return null
         val trimmed = raw.toString().trim()
-        if (trimmed.isEmpty() || trimmed.length > 96) return null
+        if (trimmed.isEmpty() || trimmed.length > 110) return null
 
         val key = trimmed.lowercase(Locale.ROOT)
         if (!isMainScreen && (key == "additional settings" || key == "الإعدادات الإضافية")) {
@@ -185,20 +183,25 @@ object IosNameMapper {
     }
 
     private fun mapSpoofedDeviceValue(key: String): String? {
+        // Check RAM BEFORE CPU so memory strings never accidentally match CPU rules
+        if ((key.contains("gb") && !key.contains("/") && (key.contains("+") || key.matches(Regex("^\\d+(\\.\\d+)?\\s*gb.*$")))) ||
+            key.contains("lpddr")
+        ) {
+            return "12 GB Unified"
+        }
+
         return when {
             key.startsWith("xiaomi ") || key.startsWith("redmi ") || key.startsWith("poco ") ->
                 DEVICE_MODEL_NAME
             key.matches(Regex("^\\d+\\.\\d+\\.\\d+\\.\\d+(\\.[a-z0-9.]+)?$")) ->
-                if (key.length <= 10) "26.5 • Powered by Zeyad" else "26.5 (23F80)"
+                if (key.length <= 10) "26.5" else "26.5 (23F80)"
             key.startsWith("17 cp") || key.startsWith("16 ") || key.startsWith("15 ") || key.contains("cp2a") ->
                 DEVICE_MODEL_NAME
             key.matches(Regex("^202[4-9]-\\d{2}-\\d{2}$")) ->
                 "MYX93LL/A"
             key.contains("mediatek") || key.contains("helio") || key.contains("dimensity") ||
-                key.contains("snapdragon") || key.contains("octa-core") ->
+                key.contains("snapdragon") || key.contains("octa-core") || key.contains("ghz") ->
                 "Apple A20 Pro (2nm)"
-            key.matches(Regex("^\\d+(\\.\\d+)?(\\s*\\+\\s*\\d+(\\.\\d+)?)?\\s*gb$")) ->
-                "12 GB Unified"
             else -> null
         }
     }
@@ -208,7 +211,6 @@ object IosNameMapper {
         return k.contains("apple account") ||
             k.contains("xiaomi account") ||
             k.contains("mi account") ||
-            k.contains("sign in to your") ||
             k.contains("حساب apple") ||
             k.contains("حساب xiaomi")
     }
@@ -239,8 +241,10 @@ object IosNameMapper {
                 Pair(Color.parseColor("#9C9CA3"), Color.parseColor("#808087"))
             k.contains("display") || k.contains("brightness") || k.contains("شاشة العرض") ->
                 Pair(Color.parseColor("#1A8CFF"), Color.parseColor("#007AFF"))
-            k.contains("wallpaper") || k.contains("appearance") || k.contains("خلفية") || k.contains("المظهر") ->
+            k.contains("wallpaper") || k.contains("خلفية") ->
                 Pair(Color.parseColor("#4BC2F5"), Color.parseColor("#229ED9"))
+            k.contains("appearance") || k.contains("المظهر") ->
+                Pair(Color.parseColor("#2C2C2E"), Color.parseColor("#000000"))
             k.contains("lock screen") || k.contains("always on") || k.contains("شاشة القفل") ->
                 Pair(Color.parseColor("#38B6FF"), Color.parseColor("#007AFF"))
             k.contains("accessibility") || k.contains("تسهيلات") ->
