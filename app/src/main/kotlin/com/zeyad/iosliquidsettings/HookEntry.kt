@@ -1,6 +1,8 @@
 package com.zeyad.iosliquidsettings
 
 import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.widget.TextView
 import de.robv.android.xposed.IXposedHookLoadPackage
 import de.robv.android.xposed.XC_MethodHook
@@ -13,6 +15,19 @@ class HookEntry : IXposedHookLoadPackage {
     companion object {
         private const val SETTINGS_PKG = "com.android.settings"
         private val inRename = ThreadLocal.withInitial { false }
+
+        fun isMainSettingsContext(context: Context?): Boolean {
+            var ctx = context
+            var depth = 0
+            while (ctx != null && depth < 8) {
+                if (ctx is Activity) {
+                    return ctx.javaClass.name.contains("MiuiSettings")
+                }
+                ctx = (ctx as? ContextWrapper)?.baseContext
+                depth++
+            }
+            return true
+        }
     }
 
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
@@ -33,7 +48,9 @@ class HookEntry : IXposedHookLoadPackage {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         if (inRename.get() == true) return
                         val raw = param.args[0] as? CharSequence ?: return
-                        val mapped = IosNameMapper.mapName(raw) ?: return
+                        val tv = param.thisObject as? TextView
+                        val isMain = isMainSettingsContext(tv?.context)
+                        val mapped = IosNameMapper.mapName(raw, isMain) ?: return
                         inRename.set(true)
                         try {
                             param.args[0] = mapped
