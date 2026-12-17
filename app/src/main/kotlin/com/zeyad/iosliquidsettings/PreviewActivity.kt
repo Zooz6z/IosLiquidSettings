@@ -184,7 +184,7 @@ class PreviewActivity : Activity() {
 <body>
   <div class="header">
     <div class="title">iOS Liquid Control</div>
-    <div class="ver">v5.1</div>
+    <div class="ver">v5.2</div>
   </div>
   <div class="badge">$statusBadgeText</div>
 

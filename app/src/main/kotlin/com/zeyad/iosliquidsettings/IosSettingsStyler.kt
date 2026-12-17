@@ -1010,6 +1010,15 @@ object IosSettingsStyler {
                     tv.setTextColor(primaryColor)
                     tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
                     tv.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+                    tv.gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                    tv.includeFontPadding = false
+                    tv.setPadding(tv.paddingLeft, 0, tv.paddingRight, 0)
+                    (tv.layoutParams as? ViewGroup.MarginLayoutParams)?.let { mlp ->
+                        mlp.topMargin = 0
+                        mlp.bottomMargin = 0
+                        if (mlp is LinearLayout.LayoutParams) mlp.gravity = Gravity.CENTER_VERTICAL
+                        tv.layoutParams = mlp
+                    }
                 } else {
                     tv.visibility = View.GONE
                 }
@@ -1023,6 +1032,11 @@ object IosSettingsStyler {
                 leftIcon.layoutParams?.let { lp ->
                     lp.width = checkPx
                     lp.height = checkPx
+                    if (lp is ViewGroup.MarginLayoutParams) {
+                        lp.topMargin = 0
+                        lp.bottomMargin = 0
+                    }
+                    if (lp is LinearLayout.LayoutParams) lp.gravity = Gravity.CENTER_VERTICAL
                     leftIcon.layoutParams = lp
                 }
             }
@@ -1035,6 +1049,11 @@ object IosSettingsStyler {
                 rightIv.layoutParams?.let { lp ->
                     lp.width = infoPx
                     lp.height = infoPx
+                    if (lp is ViewGroup.MarginLayoutParams) {
+                        lp.topMargin = 0
+                        lp.bottomMargin = 0
+                    }
+                    if (lp is LinearLayout.LayoutParams) lp.gravity = Gravity.CENTER_VERTICAL
                     rightIv.layoutParams = lp
                 }
                 for (i in 1 until sortedImgs.size - 1) {

@@ -24,16 +24,16 @@ import de.robv.android.xposed.XposedHelpers
 import de.robv.android.xposed.callbacks.XC_LoadPackage
 
 /**
- * Crash-safe HyperOS 4 (com.android.systemui) iOS 26 Status Bar Engine:
- * - Hooks verified MiuiBatteryMeterView.dispatchDraw(Canvas) to render an authentic iOS 26
- *   Battery Pill (level inside + integrated charging bolt, zero detached Xiaomi bolt).
+ * Crash-safe HyperOS 4 (com.android.systemui) iOS 26 Status Bar Engine (v5.2):
+ * - Hooks ViewGroup.dispatchDraw(Canvas) with ultra-fast reference identity check against
+ *   MiuiBatteryMeterView (fixes NoSuchMethodError when MiuiBatteryMeterView inherits dispatchDraw!).
+ * - Renders authentic iOS 26 Battery Pill (level inside + integrated charging bolt, zero detached bolt).
  * - Hooks StatusBarIconControllerImpl.setIconVisibility to hide Bluetooth icon when enabled.
  * - Walks the live Status Bar container cleanly (rate-limited) to apply:
  *   1) Authentic iOS Dual-SIM 4-bar + 4-dot signal bars
  *   2) Crisp bold "5G" badge right beside the signal cluster
  *   3) Smooth 3-arc iOS Wi-Fi icon with up/down traffic arrows hidden
  *   4) Bold iOS tabular Clock typography
- * - Every feature is dynamically controlled by the Liquid Glass Web UI via ModulePrefs.
  */
 object IosStatusBarHook {
 
@@ -43,6 +43,7 @@ object IosStatusBarHook {
     private const val TAG_5G_BADGE = "ios_5g_badge"
 
     fun init(lpparam: XC_LoadPackage.LoadPackageParam) {
+        XposedBridge.log("IosLiquidSettings v5.2: Initializing SystemUI hooks")
         hookBluetoothSlot(lpparam.classLoader)
         hookMiuiBatteryMeterView(lpparam.classLoader)
     }
@@ -64,6 +65,7 @@ object IosStatusBarHook {
                         }
                     }
                 })
+                XposedBridge.log("IosLiquidSettings v5.2: Hooked $clsName.setIconVisibility")
                 break
             } catch (t: Throwable) {
                 XposedBridge.log("IosLiquidSettings: StatusBarIconController hook skipped ($clsName): ${t.message}")
@@ -76,25 +78,30 @@ object IosStatusBarHook {
             val batteryCls = XposedHelpers.findClassIfExists(
                 "com.android.systemui.statusbar.views.MiuiBatteryMeterView",
                 cl
-            ) ?: return
+            )
+            if (batteryCls == null) {
+                XposedBridge.log("IosLiquidSettings v5.2: MiuiBatteryMeterView class not found!")
+                return
+            }
 
+            // Hook ViewGroup.dispatchDraw with O(1) class identity check so it ALWAYS fires
+            // even if MiuiBatteryMeterView inherits dispatchDraw without overriding it!
             XposedHelpers.findAndHookMethod(
-                batteryCls,
+                ViewGroup::class.java,
                 "dispatchDraw",
                 Canvas::class.java,
                 object : XC_MethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (!batteryCls.isInstance(param.thisObject)) return
                         if (!ModulePrefs.enableStatusBarUi()) return
 
                         val view = param.thisObject as? View ?: return
                         val canvas = param.args[0] as? Canvas ?: return
                         val darkInt = safeGetInt(view, "mDark", 0)
-                        // In HyperOS 4 MiuiBatteryMeterView: mDark == 1 means dark icons on light background,
-                        // mDark == 0 means white icons on dark background.
+                        // In HyperOS 4 MiuiBatteryMeterView: mDark == 1 => dark icons on light bg; mDark == 0 => white icons on dark bg
                         val useDarkIcons = darkInt == 1
                         val iconColor = if (useDarkIcons) Color.parseColor("#111318") else Color.WHITE
 
-                        // Periodically style sibling status bar icons (Signal, 5G, Wi-Fi, Clock)
                         scheduleSiblingStatusBarPass(view, iconColor)
 
                         if (!ModulePrefs.iosBattery()) return
@@ -108,6 +115,7 @@ object IosStatusBarHook {
                     }
                 }
             )
+            XposedBridge.log("IosLiquidSettings v5.2: Hooked ViewGroup.dispatchDraw for MiuiBatteryMeterView")
         } catch (t: Throwable) {
             XposedBridge.log("IosLiquidSettings: MiuiBatteryMeterView hook error: ${t.message}")
         }
@@ -129,18 +137,16 @@ object IosStatusBarHook {
 
     private fun styleStatusBarAncestry(batteryView: View, iconColor: Int) {
         val ctx = batteryView.context ?: return
-        // Walk up to the top status bar container (usually 3-5 levels above MiuiBatteryMeterView)
         var root: ViewGroup = (batteryView.parent as? ViewGroup) ?: return
         var depth = 0
-        while (depth < 5) {
+        while (depth < 6) {
             val p = root.parent as? ViewGroup ?: break
             val pName = safeResName(ctx, p.id)
             if (pName.contains("status_bar", ignoreCase = true) || pName.contains("phone_status_bar", ignoreCase = true)) {
                 root = p
                 break
             }
-            // Don't climb into DecorView / full screen overlay
-            if (p.height > dp(ctx, 90f)) break
+            if (p.height > dp(ctx, 110f)) break
             root = p
             depth++
         }
@@ -158,11 +164,12 @@ object IosStatusBarHook {
 
         walk(root) { v ->
             val resName = safeResName(ctx, v.id).lowercase()
+            val parentCls = v.parent?.javaClass?.name?.lowercase() ?: ""
 
-            // Hide Xiaomi Wi-Fi & Mobile traffic arrows (up/down) and VoLTE/HD clutter
+            // Hide Xiaomi Wi-Fi & Mobile traffic arrows (up/down)
             if (wantWifi && (resName.contains("wifi_in") || resName.contains("wifi_out") ||
                     resName.contains("wifi_inout") || resName.contains("wifi_activity") ||
-                    resName.contains("wifi_standard"))
+                    resName.contains("wifi_standard") || resName.contains("wifi_ap"))
             ) {
                 v.visibility = View.GONE
                 return@walk
@@ -173,20 +180,22 @@ object IosStatusBarHook {
                 v.visibility = View.GONE
                 return@walk
             }
-            if (wantHideBt && resName.contains("bluetooth")) {
+            if (wantHideBt && (resName.contains("bluetooth") || v.contentDescription?.toString()?.contains("bluetooth", ignoreCase = true) == true)) {
                 v.visibility = View.GONE
                 return@walk
             }
 
             if (v is ImageView) {
                 when {
-                    resName == "mobile_signal" || resName.contains("mobile_signal") -> {
+                    resName == "mobile_signal" || resName.contains("mobile_signal") ||
+                        (parentCls.contains("mobile") && resName.contains("signal")) -> {
                         mobileSignals.add(v)
                         if (mobileClusterParent == null) {
                             mobileClusterParent = (v.parent as? ViewGroup)?.parent as? ViewGroup ?: (v.parent as? ViewGroup)
                         }
                     }
-                    resName == "wifi_signal" || resName.contains("wifi_signal") -> {
+                    resName == "wifi_signal" || resName.contains("wifi_signal") ||
+                        (parentCls.contains("wifi") && resName.contains("signal")) -> {
                         wifiSignals.add(v)
                     }
                     want5g && (resName == "mobile_type_image" || resName == "mobile_type") -> {
@@ -242,14 +251,13 @@ object IosStatusBarHook {
                 primarySig.setImageDrawable(IosSignalBarsDrawable(iconColor, sigW, sigH, isDualSim))
                 primarySig.setTag(TAG_IOS_SIGNAL_COLOR, iconColor)
             }
-            // Hide redundant 2nd SIM 5-bar icon since iOS stacks Dual-SIM into 4 bars + 4 dots!
             for (i in 1 until mobileSignals.size) {
                 mobileSignals[i].visibility = View.GONE
             }
         }
 
         // 4) Inject / Sync crisp "5G" badge right beside the signal bars
-        val badgeHost = mobileClusterParent ?: (batteryView.parent as? ViewGroup)
+        val badgeHost = (batteryView.parent as? ViewGroup) ?: mobileClusterParent
         if (badgeHost != null) {
             val existingBadge = badgeHost.findViewWithTag<TextView>(TAG_5G_BADGE)
             if (want5g) {
@@ -266,7 +274,6 @@ object IosStatusBarHook {
                         ViewGroup.LayoutParams.WRAP_CONTENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
-                    // Insert right before battery if hosted in battery parent, else at end of mobile cluster
                     val batIdx = badgeHost.indexOfChild(batteryView)
                     if (batIdx > 0) {
                         badgeHost.addView(this, batIdx, lp)
@@ -312,14 +319,12 @@ object IosStatusBarHook {
             color = if (useDarkIcons) Color.argb(65, 17, 19, 24) else Color.argb(95, 255, 255, 255)
         }
 
-        // Draw translucent pill track
         canvas.drawRoundRect(bodyRect, radius, radius, trackPaint)
 
-        // Draw proportional fill
         val fillColor = when {
-            charging -> Color.parseColor("#34C759") // iOS Green
-            powerSave -> Color.parseColor("#FFCC00") // iOS Yellow
-            level <= 20 -> Color.parseColor("#FF3B30") // iOS Red
+            charging -> Color.parseColor("#34C759")
+            powerSave -> Color.parseColor("#FFCC00")
+            level <= 20 -> Color.parseColor("#FF3B30")
             else -> fgBase
         }
         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -333,7 +338,6 @@ object IosStatusBarHook {
         canvas.drawRect(bodyRect.left, bodyRect.top, bodyRect.left + bodyRect.width() * fillFraction, bodyRect.bottom, fillPaint)
         canvas.restore()
 
-        // Draw battery positive terminal nub on the right
         val nubH = pillH * 0.36f
         val nubRect = RectF(
             bodyRect.right + nubGap,
@@ -347,7 +351,6 @@ object IosStatusBarHook {
         }
         canvas.drawRoundRect(nubRect, nubW * 0.6f, nubW * 0.6f, nubPaint)
 
-        // Draw bold centered battery percentage inside the pill (exact iOS 16-26 style)
         val textColor = when {
             charging -> Color.WHITE
             powerSave -> Color.parseColor("#111318")
@@ -403,9 +406,6 @@ object IosStatusBarHook {
     private fun dp(ctx: Context, v: Float): Float =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, ctx.resources.displayMetrics)
 
-    /**
-     * Authentic iOS 4-bar rounded cellular signal (with optional 4 subtle bottom dots for Dual-SIM).
-     */
     private class IosSignalBarsDrawable(
         private val color: Int,
         private val wPx: Int,
@@ -458,9 +458,6 @@ object IosStatusBarHook {
         override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
 
-    /**
-     * Authentic iOS 3-arc smooth Wi-Fi icon (zero Xiaomi up/down arrows).
-     */
     private class IosWifiStatusDrawable(
         private val color: Int,
         private val wPx: Int,
@@ -482,7 +479,6 @@ object IosStatusBarHook {
         override fun draw(canvas: Canvas) {
             val b = bounds
             if (b.width() <= 0 || b.height() <= 0) return
-            val w = b.width().toFloat()
             val h = b.height().toFloat()
             val cx = b.centerX().toFloat()
             val cy = b.bottom - h * 0.14f
