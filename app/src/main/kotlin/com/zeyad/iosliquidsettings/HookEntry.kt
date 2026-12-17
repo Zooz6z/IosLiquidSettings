@@ -14,6 +14,7 @@ class HookEntry : IXposedHookLoadPackage {
 
     companion object {
         private const val SETTINGS_PKG = "com.android.settings"
+        private const val SYSTEMUI_PKG = "com.android.systemui"
         private val inRename = ThreadLocal.withInitial { false }
 
         fun isMainSettingsContext(context: Context?): Boolean {
@@ -31,10 +32,15 @@ class HookEntry : IXposedHookLoadPackage {
     }
 
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
-        if (lpparam.packageName != SETTINGS_PKG) return
-
-        hookSettingsNames()
-        hookSettingsActivities()
+        when (lpparam.packageName) {
+            SETTINGS_PKG -> {
+                hookSettingsNames()
+                hookSettingsActivities()
+            }
+            SYSTEMUI_PKG -> {
+                IosStatusBarHook.init(lpparam)
+            }
+        }
     }
 
     private fun hookSettingsNames() {
@@ -46,6 +52,7 @@ class HookEntry : IXposedHookLoadPackage {
                 TextView.BufferType::class.java,
                 object : XC_MethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (!ModulePrefs.enableSettingsUi()) return
                         if (inRename.get() == true) return
                         val raw = param.args[0] as? CharSequence ?: return
                         val tv = param.thisObject as? TextView
@@ -72,6 +79,7 @@ class HookEntry : IXposedHookLoadPackage {
                 "onResume",
                 object : XC_MethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
+                        if (!ModulePrefs.enableSettingsUi()) return
                         val activity = param.thisObject as? Activity ?: return
                         if (activity.packageName != SETTINGS_PKG) return
                         activity.window?.decorView?.post {
@@ -91,6 +99,7 @@ class HookEntry : IXposedHookLoadPackage {
                 Boolean::class.javaPrimitiveType,
                 object : XC_MethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
+                        if (!ModulePrefs.enableSettingsUi()) return
                         val hasFocus = param.args[0] as? Boolean ?: false
                         if (!hasFocus) return
                         val activity = param.thisObject as? Activity ?: return
