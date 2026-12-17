@@ -139,48 +139,61 @@ object SvgPathRenderer {
         canvas.drawText(label, bounds.centerX(), y, tp)
     }
 
+    private val tokenRegex = Regex("[A-Za-z]|[-+]?(?:\\d+\\.?\\d*|\\.\\d+)")
+
     private fun parsePath(d: String): Path {
         val path = Path()
-        val tokens = d.trim().split(Regex("\\s+"))
-        var i = 0
-        var cmd = 'M'
-        while (i < tokens.size) {
-            val t = tokens[i]
-            if (t.length == 1 && t[0].isLetter()) {
-                cmd = t[0]
-                i++
-                if (cmd == 'Z' || cmd == 'z') {
-                    path.close()
+        try {
+            val tokens = tokenRegex.findAll(d).map { it.value }.toList()
+            var i = 0
+            var cmd = 'M'
+            while (i < tokens.size) {
+                val t = tokens[i]
+                if (t.length == 1 && t[0].isLetter()) {
+                    cmd = t[0]
+                    i++
+                    if (cmd == 'Z' || cmd == 'z') {
+                        path.close()
+                    }
+                    continue
                 }
-                continue
+                when (cmd) {
+                    'M' -> {
+                        if (i + 1 < tokens.size) {
+                            path.moveTo(tokens[i].toFloat(), tokens[i + 1].toFloat())
+                        }
+                        i += 2
+                        cmd = 'L'
+                    }
+                    'L' -> {
+                        if (i + 1 < tokens.size) {
+                            path.lineTo(tokens[i].toFloat(), tokens[i + 1].toFloat())
+                        }
+                        i += 2
+                    }
+                    'C' -> {
+                        if (i + 5 < tokens.size) {
+                            path.cubicTo(
+                                tokens[i].toFloat(), tokens[i + 1].toFloat(),
+                                tokens[i + 2].toFloat(), tokens[i + 3].toFloat(),
+                                tokens[i + 4].toFloat(), tokens[i + 5].toFloat()
+                            )
+                        }
+                        i += 6
+                    }
+                    'Q' -> {
+                        if (i + 3 < tokens.size) {
+                            path.quadTo(
+                                tokens[i].toFloat(), tokens[i + 1].toFloat(),
+                                tokens[i + 2].toFloat(), tokens[i + 3].toFloat()
+                            )
+                        }
+                        i += 4
+                    }
+                    else -> i++
+                }
             }
-            when (cmd) {
-                'M' -> {
-                    path.moveTo(tokens[i].toFloat(), tokens[i + 1].toFloat())
-                    i += 2
-                    cmd = 'L'
-                }
-                'L' -> {
-                    path.lineTo(tokens[i].toFloat(), tokens[i + 1].toFloat())
-                    i += 2
-                }
-                'C' -> {
-                    path.cubicTo(
-                        tokens[i].toFloat(), tokens[i + 1].toFloat(),
-                        tokens[i + 2].toFloat(), tokens[i + 3].toFloat(),
-                        tokens[i + 4].toFloat(), tokens[i + 5].toFloat()
-                    )
-                    i += 6
-                }
-                'Q' -> {
-                    path.quadTo(
-                        tokens[i].toFloat(), tokens[i + 1].toFloat(),
-                        tokens[i + 2].toFloat(), tokens[i + 3].toFloat()
-                    )
-                    i += 4
-                }
-                else -> i++
-            }
+        } catch (_: Throwable) {
         }
         return path
     }
