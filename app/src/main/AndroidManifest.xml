@@ -4,7 +4,7 @@
         android:label="iOS Liquid Settings"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
         <meta-data android:name="xposedmodule" android:value="true" />
-        <meta-data android:name="xposeddescription" android:value="iOS 26/27 Liquid Glass Settings Overhaul for HyperOS 4 (Names, Squircle Icons, Grouped Cards, AGSL Glass Search & Header)" />
+        <meta-data android:name="xposeddescription" android:value="iOS 26/27 Liquid Glass Settings Overhaul for HyperOS 4 (Names, Squircle Icons, Grouped Cards, AGSL Glass Search and Header)" />
         <meta-data android:name="xposedminversion" android:value="82" />
         <meta-data android:name="xposedscope" android:resource="@array/xposed_scope" />
 
