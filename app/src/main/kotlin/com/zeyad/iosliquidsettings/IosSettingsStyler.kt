@@ -30,17 +30,14 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * v4.0 Pixel-Matched iOS 26 Settings Engine for HyperOS 4:
- * 1. Main Settings: Clean non-overlapping Top Apple Account Card (dotted blue halo + "Zeyad Saber")
- *    with exact spacing above "About" and smooth scroll-tracking.
- * 2. Wi-Fi Sub-Page: Authentic iOS 26 Hero Banner Card (58dp blue Wi-Fi squircle + description +
- *    "Learn more..."), replaces giant solid-blue HyperOS connected card with clean white/dark row
- *    + blue checkmark + blue (i) info circles on all networks.
- * 3. Bluetooth Sub-Page: Authentic iOS 26 Centered Hero Banner Card (58dp blue Bluetooth squircle
- *    + centered description + discoverable caption) + blue (i) info circles on all devices.
- * 4. About Screen: Scroll-synced "iOS 26" + "Powered by Zeyad" hero banner (never overlaps cards
- *    while scrolling) + fixed "12 GB Unified" Memory / "Apple A20 Pro (2nm)" Chip in Hardware & Specs.
- * 5. Sub-Page Back Button: Floating circular white Liquid Glass pill "<" matching iOS 26.
+ * v4.1 Pixel-Matched iOS 26 Settings Engine for HyperOS 4:
+ * - Fixes Wi-Fi & Bluetooth Hero Cards overlapping the top Wi-Fi/Bluetooth toggle switches
+ *   by enforcing RecyclerView top padding via OnLayoutChangeListener (MIUIX can't reset it!).
+ * - Deeply strips HyperOS's multi-layered solid blue connected Wi-Fi box recursively across ALL
+ *   nested ViewGroups -> converts to clean white/dark iOS row with large iOS Blue checkmark (✓),
+ *   dark lock/signal icons, and iOS Blue (i) info circle.
+ * - Replaces rightmost chevron/arrow on ALL Wi-Fi networks & Bluetooth devices with crisp iOS Blue (i)
+ *   info circle regardless of MIUIX resource ID names.
  */
 object IosSettingsStyler {
 
@@ -50,6 +47,7 @@ object IosSettingsStyler {
     private const val TAG_HERO_FIXED = 0x5A710008
     private const val TAG_ORIG_PAD_TOP = 0x5A710009
     private const val TAG_SUB_HERO_DARK = 0x5A71000A
+    private const val TAG_PAD_LOCKED = 0x5A71000B
 
     private val IOS_BLUE = Color.parseColor("#007AFF")
     private val IOS_GRAY_LABEL = Color.parseColor("#6E6E73")
@@ -149,11 +147,6 @@ object IosSettingsStyler {
         return false
     }
 
-    /**
-     * Replaces the HyperOS hero logo in About Phone with "iOS 26" + "Powered by Zeyad"
-     * AND syncs its scroll translation + fade to the underlying scrolling list so it NEVER
-     * floats over Name / Storage / iOS Version while scrolling!
-     */
     private fun fixAboutHeroBanner(root: View, ctx: Context, dark: Boolean) {
         val heroLogoViews = ArrayList<View>()
         findAboutLogoViews(root, ctx, heroLogoViews)
@@ -220,7 +213,6 @@ object IosSettingsStyler {
             parent.addView(heroBox, 0)
         }
 
-        // Sync heroBox translationY & alpha with the scrolling list so it disappears cleanly on scroll!
         val scroller = findFirstScroller(root)
         if (scroller != null) {
             val fadeDist = dp(ctx, 110f)
@@ -337,7 +329,6 @@ object IosSettingsStyler {
             }
             when (resName) {
                 "action_bar_title_expand" -> {
-                    // On Wi-Fi & Bluetooth sub-pages, iOS 26 puts the title inside the hero card instead
                     if (isWifiPage || isBluetoothPage) {
                         view.alpha = 0f
                     } else {
@@ -402,9 +393,23 @@ object IosSettingsStyler {
     }
 
     /**
-     * Exact iOS 26 Top Apple Account Card (dotted blue halo ring + Z avatar + Zeyad Saber + subtitle)
-     * with GUARANTEED non-overlapping top padding on scroll_headers and crisp scroll tracking.
+     * Locks minimum top padding on a RecyclerView so MIUIX NestedHeaderLayout can NEVER
+     * reset it and cause injected hero cards to cover row 0 (Wi-Fi / Bluetooth toggles).
      */
+    private fun lockMinTopPadding(rv: ViewGroup, minPadTop: Int) {
+        val enforce = {
+            if (rv.paddingTop < minPadTop) {
+                rv.setPadding(rv.paddingLeft, minPadTop, rv.paddingRight, rv.paddingBottom)
+                rv.clipToPadding = false
+            }
+        }
+        enforce()
+        if (rv.getTag(TAG_PAD_LOCKED) != minPadTop) {
+            rv.setTag(TAG_PAD_LOCKED, minPadTop)
+            rv.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> enforce() }
+        }
+    }
+
     private fun injectTopAccountHeaderCard(scrollHeaders: ViewGroup, ctx: Context, dark: Boolean) {
         val springParent = scrollHeaders.parent as? ViewGroup ?: return
         val hostParent = springParent.parent as? ViewGroup ?: return
@@ -419,13 +424,7 @@ object IosSettingsStyler {
 
         val cardHeightPx = dp(ctx, 90f).toInt()
         val gapPx = dp(ctx, 18f).toInt()
-        scrollHeaders.setPadding(
-            scrollHeaders.paddingLeft,
-            origPadTop + cardHeightPx + gapPx,
-            scrollHeaders.paddingRight,
-            scrollHeaders.paddingBottom
-        )
-        scrollHeaders.clipToPadding = false
+        lockMinTopPadding(scrollHeaders, origPadTop + cardHeightPx + gapPx)
 
         val card = LinearLayout(ctx).apply {
             tag = "ios_top_account_card"
@@ -453,7 +452,6 @@ object IosSettingsStyler {
             }
         }
 
-        // Authentic iOS 26 dotted blue halo ring around circular Z avatar
         val avatarSize = dp(ctx, 58f).toInt()
         card.addView(View(ctx).apply {
             background = IosAppleAccountAvatarDrawable()
@@ -518,11 +516,6 @@ object IosSettingsStyler {
         }
     }
 
-    /**
-     * Exact iOS 26 Sub-Page Hero Card for Wi-Fi & Bluetooth matching the user's screenshots:
-     * 58dp blue squircle icon + bold title + 3-line description with blue "Learn more..."
-     * sitting cleanly above the settings list and scrolling seamlessly with it.
-     */
     private fun injectSubPageHeroCard(
         rv: ViewGroup,
         ctx: Context,
@@ -544,15 +537,6 @@ object IosSettingsStyler {
         val origPadTop = (rv.getTag(TAG_ORIG_PAD_TOP) as? Int) ?: rv.paddingTop.also {
             rv.setTag(TAG_ORIG_PAD_TOP, it)
         }
-
-        val heroTotalHeightPx = dp(ctx, if (footerCaption != null) 212f else 184f).toInt()
-        rv.setPadding(
-            rv.paddingLeft,
-            origPadTop + heroTotalHeightPx + dp(ctx, 12f).toInt(),
-            rv.paddingRight,
-            rv.paddingBottom
-        )
-        rv.clipToPadding = false
 
         val wrapper = LinearLayout(ctx).apply {
             tag = cardTag
@@ -582,7 +566,7 @@ object IosSettingsStyler {
                 )
             )
             layoutParams = LinearLayout.LayoutParams(iconSize, iconSize).apply {
-                bottomMargin = dp(ctx, 12f).toInt()
+                bottomMargin = dp(ctx, 10f).toInt()
             }
         })
 
@@ -595,7 +579,6 @@ object IosSettingsStyler {
             gravity = if (centered) Gravity.CENTER else Gravity.START
         })
 
-        // Highlight "Learn more..." in authentic iOS Blue
         val spannable = SpannableString(description)
         val lmIdx = description.indexOf("Learn more...")
         if (lmIdx >= 0) {
@@ -613,7 +596,7 @@ object IosSettingsStyler {
             setTextColor(if (dark) Color.parseColor("#AEAEB2") else Color.parseColor("#6E6E73"))
             setLineSpacing(dp(ctx, 2f), 1.0f)
             gravity = if (centered) Gravity.CENTER else Gravity.START
-            setPadding(0, dp(ctx, 6f).toInt(), 0, 0)
+            setPadding(0, dp(ctx, 5f).toInt(), 0, 0)
         })
 
         wrapper.addView(card)
@@ -634,9 +617,21 @@ object IosSettingsStyler {
         ).apply {
             leftMargin = dp(ctx, 16f).toInt()
             rightMargin = dp(ctx, 16f).toInt()
-            topMargin = parent.top + origPadTop + dp(ctx, 8f).toInt()
+            topMargin = parent.top + origPadTop + dp(ctx, 6f).toInt()
         }
         hostParent.addView(wrapper, lp)
+
+        // Lock RecyclerView top padding to the EXACT measured height of wrapper + 16dp gap
+        // so the Wi-Fi / Bluetooth toggle switch row is ALWAYS 100% visible right below!
+        val fallbackHeroH = dp(ctx, if (footerCaption != null) 226f else 196f).toInt()
+        lockMinTopPadding(rv, origPadTop + fallbackHeroH)
+
+        wrapper.post {
+            val realH = wrapper.height
+            if (realH > 0) {
+                lockMinTopPadding(rv, origPadTop + realH + dp(ctx, 18f).toInt())
+            }
+        }
 
         val syncPos = {
             val offset = getVerticalScrollOffset(rv)
@@ -647,7 +642,7 @@ object IosSettingsStyler {
         }
         rv.viewTreeObserver.addOnScrollChangedListener { syncPos() }
         rv.post {
-            val updatedTop = parent.top + origPadTop + dp(ctx, 8f).toInt()
+            val updatedTop = parent.top + origPadTop + dp(ctx, 6f).toInt()
             (wrapper.layoutParams as? ViewGroup.MarginLayoutParams)?.let { mlp ->
                 if (mlp.topMargin != updatedTop) {
                     mlp.topMargin = updatedTop
@@ -713,6 +708,8 @@ object IosSettingsStyler {
             return
         }
 
+        val allTexts = ArrayList<TextView>()
+        val allImages = ArrayList<ImageView>()
         var primaryTitle: TextView? = null
         var secondaryText: TextView? = null
         var leadingIcon: ImageView? = null
@@ -729,6 +726,7 @@ object IosSettingsStyler {
                 is TextView -> {
                     val mapped = IosNameMapper.mapName(v.text, isMainSettings)
                     if (mapped != null) v.text = mapped
+                    allTexts.add(v)
 
                     val idName = safeResourceEntryName(ctx, v.id)
                     if (idName == "title" || primaryTitle == null) {
@@ -745,6 +743,9 @@ object IosSettingsStyler {
                     }
                 }
                 is ImageView -> {
+                    if (v.visibility == View.VISIBLE) {
+                        allImages.add(v)
+                    }
                     val idName = safeResourceEntryName(ctx, v.id)
                     val w = v.layoutParams?.width ?: v.width
                     if (idName.contains("arrow") || idName.contains("right") || idName.contains("chevron") ||
@@ -752,9 +753,9 @@ object IosSettingsStyler {
                     ) {
                         rightArrowIcon = v
                     } else if (idName.contains("refresh") || idName.contains("scan") || idName.contains("progress") ||
-                        vCls.contains("Progress") || v.isClickable
+                        vCls.contains("Progress")
                     ) {
-                        // Never wrap interactive refresh buttons
+                        // Never touch refresh/progress icons
                     } else if (idName == "icon" && (w <= 0 || w < dp(ctx, 52f))) {
                         leadingIcon = v
                     }
@@ -765,41 +766,82 @@ object IosSettingsStyler {
         val titleStr = primaryTitle?.text?.toString()?.trim() ?: ""
         if (titleStr.isEmpty()) return
 
-        val subStr = secondaryText?.text?.toString()?.trim()?.lowercase() ?: ""
+        // Detect connected Wi-Fi card from ANY TextView inside the row
+        val joinedTexts = allTexts.joinToString(" ") { it.text?.toString()?.lowercase() ?: "" }
         val isConnectedWifi = !isMainSettings && (
-            subStr.contains("connected") || subStr.contains("checking for internet") ||
-                subStr.contains("no internet") || subStr.contains("متصل")
+            joinedTexts.contains("connected") || joinedTexts.contains("checking for internet") ||
+                joinedTexts.contains("no internet") || joinedTexts.contains("متصل")
             )
 
-        // Exact iOS 26 Connected Wi-Fi row: strip giant solid blue HyperOS box -> clean white/dark card + blue checkmark + blue (i)
-        if (isConnectedWifi && (isWifiPage || leadingIcon != null)) {
-            stripSolidBlueBackgrounds(row, dark, ctx)
-            primaryTitle?.setTextColor(if (dark) Color.WHITE else Color.parseColor("#000000"))
-            secondaryText?.setTextColor(IOS_GRAY_VALUE)
-            leadingIcon?.let { iv ->
-                iv.clearColorFilter()
-                iv.setImageDrawable(IosCheckmarkDrawable(IOS_BLUE))
+        // Exact iOS 26 Connected Wi-Fi Row: recursively strip HyperOS giant blue box -> white/dark iOS card + large blue ✓ + blue (i)
+        if (isConnectedWifi && (isWifiPage || allImages.isNotEmpty())) {
+            stripNestedBackgrounds(row)
+            row.background = GradientDrawable().apply {
+                setColor(if (dark) Color.parseColor("#1C1C1E") else Color.WHITE)
+                cornerRadius = dp(ctx, 20f)
             }
-            rightArrowIcon?.let { iv ->
-                iv.clearColorFilter()
-                iv.setImageDrawable(IosInfoCircleDrawable(IOS_BLUE))
+            val primaryColor = if (dark) Color.WHITE else Color.parseColor("#000000")
+            allTexts.forEachIndexed { idx, tv ->
+                tv.setTextColor(if (idx == 0) primaryColor else IOS_GRAY_VALUE)
+            }
+
+            // Leftmost icon -> crisp large iOS Blue checkmark (✓); middle lock/signal -> dark tint; rightmost -> iOS Blue (i)
+            val orderedImages = allImages.filter { it.width >= 0 }.sortedBy { it.left }
+            if (orderedImages.isNotEmpty()) {
+                val leftIv = orderedImages.first()
+                leftIv.clearColorFilter()
+                leftIv.setImageDrawable(IosCheckmarkDrawable(IOS_BLUE))
+                val checkSize = dp(ctx, 24f).toInt()
+                leftIv.layoutParams?.let { lp ->
+                    if (lp.width > 0 && lp.height > 0) {
+                        lp.width = checkSize
+                        lp.height = checkSize
+                        leftIv.layoutParams = lp
+                    }
+                }
+            }
+            if (orderedImages.size >= 2) {
+                val rightIv = orderedImages.last()
+                rightIv.clearColorFilter()
+                rightIv.setImageDrawable(IosInfoCircleDrawable(IOS_BLUE))
+                val infoSize = dp(ctx, 24f).toInt()
+                rightIv.layoutParams?.let { lp ->
+                    if (lp.width > 0 && lp.height > 0) {
+                        lp.width = infoSize
+                        lp.height = infoSize
+                        rightIv.layoutParams = lp
+                    }
+                }
+                // Middle icons (e.g. lock) -> dark charcoal in Light Mode / white in Dark Mode
+                for (i in 1 until orderedImages.size - 1) {
+                    orderedImages[i].setColorFilter(if (dark) Color.WHITE else Color.parseColor("#1C1C1E"))
+                }
             }
             return
         }
 
-        // Wi-Fi & Bluetooth device rows -> crisp iOS Blue (i) circle button on right
-        if ((isWifiPage || isBluetoothPage) && rightArrowIcon != null && !hasSwitchOrControl) {
-            val isNetworkOrDevice = leadingIcon != null || subStr.contains("saved") ||
-                subStr.contains("connecting") || subStr.contains("paired")
-            if (isNetworkOrDevice) {
-                rightArrowIcon?.let { iv ->
-                    iv.clearColorFilter()
-                    iv.setImageDrawable(IosInfoCircleDrawable(IOS_BLUE))
+        // Exact iOS 26 Wi-Fi networks & Bluetooth devices -> rightmost icon becomes crisp iOS Blue (i) circle!
+        if ((isWifiPage || isBluetoothPage) && !hasSwitchOrControl && allImages.isNotEmpty()) {
+            val isNetworkOrDevice = leadingIcon != null || joinedTexts.contains("saved") ||
+                joinedTexts.contains("connecting") || joinedTexts.contains("paired") || allImages.size >= 2
+            if (isNetworkOrDevice && titleStr != "Other..." && titleStr != "More Options" && titleStr != "Connectivity Assist") {
+                val targetInfoIv = rightArrowIcon ?: allImages.maxByOrNull { it.left }
+                if (targetInfoIv != null && targetInfoIv != leadingIcon) {
+                    targetInfoIv.clearColorFilter()
+                    targetInfoIv.setImageDrawable(IosInfoCircleDrawable(IOS_BLUE))
+                    val infoSize = dp(ctx, 24f).toInt()
+                    targetInfoIv.layoutParams?.let { lp ->
+                        if (lp.width > 0 && lp.height > 0) {
+                            lp.width = infoSize
+                            lp.height = infoSize
+                            targetInfoIv.layoutParams = lp
+                        }
+                    }
                 }
             }
         }
 
-        // Exact iOS 26 Section Headers (Title Case, #6E6E73, 14sp medium, transparent background)
+        // Exact iOS 26 Section Headers (Title Case, #6E6E73, 14sp medium, transparent)
         val isCategoryHeader = (
             leadingIcon == null &&
                 !hasSwitchOrControl &&
@@ -877,17 +919,15 @@ object IosSettingsStyler {
         }
     }
 
-    /** Strips HyperOS solid blue background from the connected Wi-Fi row and its inner container. */
-    private fun stripSolidBlueBackgrounds(view: View, dark: Boolean, ctx: Context) {
-        view.background = GradientDrawable().apply {
-            setColor(if (dark) Color.parseColor("#1C1C1E") else Color.WHITE)
-            cornerRadius = dp(ctx, 20f)
-        }
+    /** Recursively removes HyperOS's multi-layer solid blue backgrounds inside the connected Wi-Fi row. */
+    private fun stripNestedBackgrounds(view: View) {
         if (view is ViewGroup) {
             for (i in 0 until view.childCount) {
                 val child = view.getChildAt(i)
                 if (child !is ImageView && child !is TextView) {
                     child.background = null
+                    child.backgroundTintList = null
+                    stripNestedBackgrounds(child)
                 }
             }
         }
@@ -917,9 +957,7 @@ object IosSettingsStyler {
 
     /** Exact iOS 26 Apple Account dotted blue halo ring + Z center monogram. */
     private class IosAppleAccountAvatarDrawable : Drawable() {
-        private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-        }
+        private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         private val centerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#007AFF")
             style = Paint.Style.FILL
@@ -937,31 +975,18 @@ object IosSettingsStyler {
             val cx = b.centerX().toFloat()
             val cy = b.centerY().toFloat()
 
-            // Outer ring of 18 soft blue dots (matching iOS 26 Apple Account halo)
             val outerR = side * 0.44f
             dotPaint.color = Color.parseColor("#64B5FF")
             for (i in 0 until 18) {
                 val a = Math.toRadians(i * 20.0)
-                canvas.drawCircle(
-                    cx + (outerR * cos(a)).toFloat(),
-                    cy + (outerR * sin(a)).toFloat(),
-                    side * 0.032f,
-                    dotPaint
-                )
+                canvas.drawCircle(cx + (outerR * cos(a)).toFloat(), cy + (outerR * sin(a)).toFloat(), side * 0.032f, dotPaint)
             }
-            // Inner ring of 12 lighter dots
             val innerR = side * 0.34f
             dotPaint.color = Color.parseColor("#9AD1FF")
             for (i in 0 until 12) {
                 val a = Math.toRadians(i * 30.0 + 15.0)
-                canvas.drawCircle(
-                    cx + (innerR * cos(a)).toFloat(),
-                    cy + (innerR * sin(a)).toFloat(),
-                    side * 0.025f,
-                    dotPaint
-                )
+                canvas.drawCircle(cx + (innerR * cos(a)).toFloat(), cy + (innerR * sin(a)).toFloat(), side * 0.025f, dotPaint)
             }
-            // Crisp center blue circle + Z monogram
             canvas.drawCircle(cx, cy, side * 0.23f, centerPaint)
             letterPaint.textSize = side * 0.25f
             val ty = cy - (letterPaint.descent() + letterPaint.ascent()) * 0.5f
@@ -990,15 +1015,15 @@ object IosSettingsStyler {
             val b = bounds
             if (b.width() <= 0 || b.height() <= 0) return
             val side = minOf(b.width(), b.height()).toFloat()
-            val r = side * 0.40f
+            val r = side * 0.42f
             val cx = b.centerX().toFloat()
             val cy = b.centerY().toFloat()
-            ringPaint.strokeWidth = (side * 0.065f).coerceAtLeast(2.2f)
+            ringPaint.strokeWidth = (side * 0.075f).coerceAtLeast(2.4f)
             canvas.drawCircle(cx, cy, r, ringPaint)
-            canvas.drawCircle(cx, cy - r * 0.36f, r * 0.11f, fillPaint)
-            fillPaint.strokeWidth = (side * 0.085f).coerceAtLeast(2.4f)
+            canvas.drawCircle(cx, cy - r * 0.36f, r * 0.12f, fillPaint)
+            fillPaint.strokeWidth = (side * 0.09f).coerceAtLeast(2.6f)
             fillPaint.style = Paint.Style.STROKE
-            canvas.drawLine(cx, cy - r * 0.08f, cx, cy + r * 0.42f, fillPaint)
+            canvas.drawLine(cx, cy - r * 0.06f, cx, cy + r * 0.42f, fillPaint)
             fillPaint.style = Paint.Style.FILL
         }
 
@@ -1008,7 +1033,7 @@ object IosSettingsStyler {
         override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
 
-    /** Crisp iOS Blue checkmark drawable for the active connected Wi-Fi network. */
+    /** Crisp large iOS Blue checkmark (✓) drawable for the active connected Wi-Fi network. */
     private class IosCheckmarkDrawable(private val accent: Int) : Drawable() {
         private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = accent
@@ -1023,11 +1048,11 @@ object IosSettingsStyler {
             val side = minOf(b.width(), b.height()).toFloat()
             val cx = b.centerX().toFloat()
             val cy = b.centerY().toFloat()
-            p.strokeWidth = (side * 0.10f).coerceAtLeast(3.0f)
+            p.strokeWidth = (side * 0.12f).coerceAtLeast(3.6f)
             val path = Path().apply {
-                moveTo(cx - side * 0.28f, cy + side * 0.02f)
-                lineTo(cx - side * 0.07f, cy + side * 0.24f)
-                lineTo(cx + side * 0.30f, cy - side * 0.22f)
+                moveTo(cx - side * 0.30f, cy + side * 0.02f)
+                lineTo(cx - side * 0.07f, cy + side * 0.27f)
+                lineTo(cx + side * 0.33f, cy - side * 0.25f)
             }
             canvas.drawPath(path, p)
         }

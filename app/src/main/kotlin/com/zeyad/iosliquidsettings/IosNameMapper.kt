@@ -4,16 +4,18 @@ import android.graphics.Color
 import java.util.Locale
 
 /**
- * v4.0 Pixel-Matched iOS 26 Settings Name & Spec Mapper (Zeyad 18 Pro Max).
- * - Uses authentic iOS 26 Title Case section headers ("Other Networks", "My Devices", "Other Devices").
- * - Fixes RAM vs Chip spoofing so Memory always shows "12 GB Unified" and Chip shows "Apple A20 Pro (2nm)".
+ * v4.1 Zeyad 18 Pro Max (iOS 26 • Powered by Zeyad) Name & Spec Mapper:
+ * - Guaranteed 24 GB Unified RAM across About & Hardware & Specs.
+ * - Guaranteed 1 TB Storage across ALL 3 screens (About "42.6GB / 1TB",
+ *   Hardware & Specs "Available storage 981.4GB / Total storage 1TB",
+ *   and Storage Space "42.6 GB / 1 TB occupied | 981.4 GB available").
+ * - Spoofs Model (24116RACCG -> MYX93LL/A), Modem Firmware (Apple C2 5G), and Darwin Kernel.
  */
 object IosNameMapper {
 
     const val DEVICE_MODEL_NAME = "Zeyad 18 Pro Max"
 
     private val exactMapEn: Map<String, String> = mapOf(
-        // Main Settings
         "about phone" to "About",
         "my device" to DEVICE_MODEL_NAME,
         "xiaomi hyperos" to "iOS 26",
@@ -69,19 +71,19 @@ object IosNameMapper {
         "xiaomi cloud" to "iCloud",
         "mi cloud" to "iCloud",
 
-        // Inner Sub-Pages: Wi-Fi (Exact iOS 26 Title Case)
+        // Wi-Fi (Exact iOS 26 Title Case)
         "available networks" to "Other Networks",
         "add network" to "Other...",
         "network acceleration" to "Connectivity Assist",
         "more settings" to "More Settings",
         "wi-fi assistant" to "Ask to Join Networks",
 
-        // Inner Sub-Pages: Bluetooth (Exact iOS 26 Title Case)
+        // Bluetooth (Exact iOS 26 Title Case)
         "available devices" to "Other Devices",
         "paired devices" to "My Devices",
         "device name" to "Name",
 
-        // Inner Sub-Pages: Lock Screen
+        // Lock Screen
         "sleep" to "Auto-Lock",
         "raise to wake" to "Raise to Wake",
         "wake or turn off screen" to "Display & Wake",
@@ -91,13 +93,13 @@ object IosNameMapper {
         "need other settings?" to "Related",
         "launch camera" to "Swipe Left for Camera",
 
-        // Inner Sub-Pages: Battery
+        // Battery
         "current mode" to "Power Mode",
         "charging options" to "Charging Optimization",
         "battery protection" to "Battery Health & Charging",
         "additional features" to "Battery Insights",
 
-        // Inner Sub-Pages: About (Zeyad 18 Pro Max)
+        // About & Hardware
         "os version" to "iOS Version",
         "android version" to "Model Name",
         "android security update" to "Model Number",
@@ -170,7 +172,7 @@ object IosNameMapper {
     fun mapName(raw: CharSequence?, isMainScreen: Boolean = true): String? {
         if (raw == null) return null
         val trimmed = raw.toString().trim()
-        if (trimmed.isEmpty() || trimmed.length > 110) return null
+        if (trimmed.isEmpty() || trimmed.length > 140) return null
 
         val key = trimmed.lowercase(Locale.ROOT)
         if (!isMainScreen && (key == "additional settings" || key == "الإعدادات الإضافية")) {
@@ -179,20 +181,58 @@ object IosNameMapper {
         exactMapEn[key]?.let { if (it != trimmed) return it }
         exactMapAr[key]?.let { if (it != trimmed) return it }
 
-        return mapSpoofedDeviceValue(key)
+        return mapSpoofedDeviceValue(trimmed, key)
     }
 
-    private fun mapSpoofedDeviceValue(key: String): String? {
-        // Check RAM BEFORE CPU so memory strings never accidentally match CPU rules
-        if ((key.contains("gb") && !key.contains("/") && (key.contains("+") || key.matches(Regex("^\\d+(\\.\\d+)?\\s*gb.*$")))) ||
-            key.contains("lpddr")
-        ) {
-            return "12 GB Unified"
+    private fun mapSpoofedDeviceValue(trimmed: String, key: String): String? {
+        // 1. About Phone Storage ratio: "42.6GB/256GB" -> "42.6GB / 1TB"
+        val storageRatio = Regex("^(\\d+(?:\\.\\d+)?)\\s*gb\\s*/\\s*(128|256|512)\\s*gb$").find(key)
+        if (storageRatio != null) {
+            return "${storageRatio.groupValues[1]}GB / 1TB"
         }
 
+        // 2. Storage Space summary: "42.6 GB/256 GB occupied | 213.4 GB available"
+        val occupiedSummary = Regex("^(\\d+(?:\\.\\d+)?)\\s*gb\\s*/\\s*(128|256|512)\\s*gb\\s*occupied\\s*\\|\\s*(\\d+(?:\\.\\d+)?)\\s*gb\\s*available$").find(key)
+        if (occupiedSummary != null) {
+            val used = occupiedSummary.groupValues[1].toFloatOrNull() ?: 42.6f
+            val avail = (1024f - used).coerceAtLeast(0f)
+            return String.format(Locale.US, "%.1f GB / 1 TB occupied | %.1f GB available", used, avail)
+        }
+
+        // 3. Hardware & Specs Capacity: "Available storage 213.4GB / Total storage 256GB"
+        val capSummary = Regex("available\\s+storage\\s+(\\d+(?:\\.\\d+)?)\\s*gb\\s*/\\s*total\\s+storage\\s+(128|256|512)\\s*gb").find(key)
+        if (capSummary != null) {
+            val oldAvail = capSummary.groupValues[1].toFloatOrNull() ?: 213.4f
+            val oldTotal = capSummary.groupValues[2].toFloatOrNull() ?: 256f
+            val used = (oldTotal - oldAvail).coerceAtLeast(0f)
+            val newAvail = (1024f - used).coerceAtLeast(0f)
+            return String.format(Locale.US, "Available storage %.1fGB / Total storage 1TB", newAvail)
+        }
+
+        // 4. Standalone 128GB / 256GB / 512GB capacity -> 1 TB
+        if (key == "256gb" || key == "256 gb" || key == "128gb" || key == "128 gb" || key == "512gb" || key == "512 gb") {
+            return "1 TB"
+        }
+
+        // 5. RAM strings ("8.0+4.0 GB", "8.0 GB", "12 GB Unified", "LPDDR...") -> 24 GB Unified
+        if (key == "12 gb unified" ||
+            (key.contains("gb") && !key.contains("/") && !key.contains("occupied") && !key.contains("available") &&
+                (key.contains("+") || key.matches(Regex("^\\d+(\\.\\d+)?\\s*gb.*$")))) ||
+            key.contains("lpddr")
+        ) {
+            return "24 GB Unified"
+        }
+
+        // 6. Hardware & Specs: Model code, Modem Firmware, Darwin Kernel, CPU, OS, Device Name
         return when {
             key.startsWith("xiaomi ") || key.startsWith("redmi ") || key.startsWith("poco ") ->
                 DEVICE_MODEL_NAME
+            key.matches(Regex("^24\\d{3}[a-z0-9]{4,6}$")) ->
+                "MYX93LL/A"
+            key.startsWith("moly.") || key.startsWith("mp.") ->
+                "Apple C2 5G (3.40.02)"
+            key.startsWith("6.") && key.contains("android") ->
+                "Darwin 26.5.0 (xnu-11417.101)"
             key.matches(Regex("^\\d+\\.\\d+\\.\\d+\\.\\d+(\\.[a-z0-9.]+)?$")) ->
                 if (key.length <= 10) "26.5" else "26.5 (23F80)"
             key.startsWith("17 cp") || key.startsWith("16 ") || key.startsWith("15 ") || key.contains("cp2a") ->
