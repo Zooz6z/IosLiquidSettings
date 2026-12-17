@@ -1,6 +1,7 @@
 package com.zeyad.iosliquidsettings
 
 import android.app.Activity
+import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
@@ -22,6 +23,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.CompoundButton
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -30,14 +32,16 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * v4.1 Pixel-Matched iOS 26 Settings Engine for HyperOS 4:
- * - Fixes Wi-Fi & Bluetooth Hero Cards overlapping the top Wi-Fi/Bluetooth toggle switches
- *   by enforcing RecyclerView top padding via OnLayoutChangeListener (MIUIX can't reset it!).
- * - Deeply strips HyperOS's multi-layered solid blue connected Wi-Fi box recursively across ALL
- *   nested ViewGroups -> converts to clean white/dark iOS row with large iOS Blue checkmark (✓),
- *   dark lock/signal icons, and iOS Blue (i) info circle.
- * - Replaces rightmost chevron/arrow on ALL Wi-Fi networks & Bluetooth devices with crisp iOS Blue (i)
- *   info circle regardless of MIUIX resource ID names.
+ * v4.2 Pixel-Locked iOS 26 Settings Engine for HyperOS 4:
+ * - Zero ghost transparency / zero overlap on scroll: Top Account Card & Wi-Fi/BT Hero Cards
+ *   track RecyclerView's actual first-child top coordinate pixel-for-pixel at solid alpha=1.0,
+ *   scrolling cleanly off-screen instead of fading behind text.
+ * - Smart real-time state awareness: Bluetooth discoverable caption ONLY shows when Bluetooth
+ *   is actually ON (checks BluetoothManager + live toggle state).
+ * - Immediate Connected Wi-Fi transformation on first paint (no waiting for scroll): recursively
+ *   strips the giant solid blue HyperOS box, injects a crisp large iOS Blue checkmark (✓) on the
+ *   left, tints lock/signal dark, and puts a crisp iOS Blue (i) info button on the right.
+ * - Never touches section header refresh buttons (fixes blue (i) on Bluetooth "OTHER DEVICES").
  */
 object IosSettingsStyler {
 
@@ -102,6 +106,40 @@ object IosSettingsStyler {
         if (isAboutPage) {
             fixAboutHeroBanner(root, activity, dark)
         }
+
+        // Extra delayed pass so async-bound Wi-Fi/Bluetooth rows (like the connected Wi-Fi card)
+        // get transformed immediately on open without needing the user to scroll!
+        if (isWifiPage || isBluetoothPage) {
+            root.postDelayed({
+                try {
+                    traverseAndStyle(root, activity, dark, groupedBg, isMainSettings, isWifiPage, isBluetoothPage)
+                } catch (_: Throwable) {
+                }
+            }, 220L)
+        }
+    }
+
+    private fun isBluetoothCurrentlyEnabled(ctx: Context, root: View): Boolean {
+        // 1. Check live toggle switch inside Bluetooth settings if present
+        findFirstSwitch(root)?.let { sw -> return sw.isChecked }
+        // 2. Fallback to system BluetoothManager
+        return try {
+            val bm = ctx.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+            bm?.adapter?.isEnabled == true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun findFirstSwitch(view: View): CompoundButton? {
+        if (view is CompoundButton) return view
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                val found = findFirstSwitch(view.getChildAt(i))
+                if (found != null) return found
+            }
+        }
+        return null
     }
 
     private fun findVisibleTitle(view: View, ctx: Context): String {
@@ -350,7 +388,6 @@ object IosSettingsStyler {
             }
         }
 
-        // Main settings list (scroll_headers) AND all sub-page RecyclerViews
         if (cls.contains("RecyclerView") && view is ViewGroup) {
             if (resName == "scroll_headers" || view.id == android.R.id.list || resName == "recycler_view") {
                 view.setBackgroundColor(groupedBg)
@@ -366,7 +403,7 @@ object IosSettingsStyler {
                     title = "Wi-Fi",
                     description = "Connect to Wi-Fi, view available networks, and manage settings for joining networks and nearby hotspots. Learn more...",
                     centered = false,
-                    footerCaption = null
+                    isBluetooth = false
                 )
             } else if (isBluetoothPage) {
                 injectSubPageHeroCard(
@@ -377,7 +414,7 @@ object IosSettingsStyler {
                     title = "Bluetooth",
                     description = "Connect to accessories you can use for activities such as streaming music, making phone calls, and gaming. Learn more...",
                     centered = true,
-                    footerCaption = "This iPhone is discoverable as \"${IosNameMapper.DEVICE_MODEL_NAME}\" while Bluetooth Settings is open."
+                    isBluetooth = true
                 )
             }
             attachRecyclerWatcher(view, ctx, isMainSettings, isWifiPage, isBluetoothPage)
@@ -392,10 +429,6 @@ object IosSettingsStyler {
         }
     }
 
-    /**
-     * Locks minimum top padding on a RecyclerView so MIUIX NestedHeaderLayout can NEVER
-     * reset it and cause injected hero cards to cover row 0 (Wi-Fi / Bluetooth toggles).
-     */
     private fun lockMinTopPadding(rv: ViewGroup, minPadTop: Int) {
         val enforce = {
             if (rv.paddingTop < minPadTop) {
@@ -410,6 +443,44 @@ object IosSettingsStyler {
         }
     }
 
+    /**
+     * Pixel-locks an injected header card directly above RecyclerView's first child (index 0)
+     * at solid alpha=1.0 (zero ghost transparency / zero overlap ever!).
+     */
+    private fun bindHeaderCardToRecyclerFirstChild(rv: ViewGroup, card: View, gapPx: Int) {
+        val rvLoc = IntArray(2)
+        val parentLoc = IntArray(2)
+
+        val sync = {
+            val parent = card.parent as? ViewGroup
+            if (parent != null && rv.childCount > 0 && card.height > 0) {
+                val firstChild = rv.getChildAt(0)
+                val scrollOffset = getVerticalScrollOffset(rv)
+                // If scrolled past the top item, hide card cleanly off-screen
+                if (scrollOffset > card.height + gapPx + 40) {
+                    card.visibility = View.GONE
+                } else {
+                    rv.getLocationInWindow(rvLoc)
+                    parent.getLocationInWindow(parentLoc)
+                    val rvTopInParent = rvLoc[1] - parentLoc[1]
+                    val targetTop = rvTopInParent + firstChild.top - card.height - gapPx
+                    card.y = targetTop.toFloat()
+                    card.alpha = 1.0f
+                    card.visibility = if (targetTop + card.height <= 0) View.GONE else View.VISIBLE
+                }
+            }
+        }
+
+        rv.viewTreeObserver.addOnPreDrawListener {
+            try {
+                sync()
+            } catch (_: Throwable) {
+            }
+            true
+        }
+        rv.post { sync() }
+    }
+
     private fun injectTopAccountHeaderCard(scrollHeaders: ViewGroup, ctx: Context, dark: Boolean) {
         val springParent = scrollHeaders.parent as? ViewGroup ?: return
         val hostParent = springParent.parent as? ViewGroup ?: return
@@ -422,9 +493,9 @@ object IosSettingsStyler {
             scrollHeaders.setTag(TAG_ORIG_PAD_TOP, it)
         }
 
-        val cardHeightPx = dp(ctx, 90f).toInt()
-        val gapPx = dp(ctx, 18f).toInt()
-        lockMinTopPadding(scrollHeaders, origPadTop + cardHeightPx + gapPx)
+        val cardHeightPx = dp(ctx, 88f).toInt()
+        val gapPx = dp(ctx, 14f).toInt()
+        lockMinTopPadding(scrollHeaders, origPadTop + cardHeightPx + gapPx + dp(ctx, 6f).toInt())
 
         val card = LinearLayout(ctx).apply {
             tag = "ios_top_account_card"
@@ -432,13 +503,12 @@ object IosSettingsStyler {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             val hPad = dp(ctx, 16f).toInt()
-            val vPad = dp(ctx, 14f).toInt()
+            val vPad = dp(ctx, 12f).toInt()
             setPadding(hPad, vPad, hPad, vPad)
             background = GradientDrawable().apply {
                 setColor(if (dark) Color.parseColor("#1C1C1E") else Color.WHITE)
                 cornerRadius = dp(ctx, 24f)
             }
-            translationZ = dp(ctx, 2f)
             isClickable = true
             isFocusable = true
             setOnClickListener {
@@ -452,7 +522,7 @@ object IosSettingsStyler {
             }
         }
 
-        val avatarSize = dp(ctx, 58f).toInt()
+        val avatarSize = dp(ctx, 56f).toInt()
         card.addView(View(ctx).apply {
             background = IosAppleAccountAvatarDrawable()
             layoutParams = LinearLayout.LayoutParams(avatarSize, avatarSize).apply {
@@ -491,29 +561,10 @@ object IosSettingsStyler {
         ).apply {
             leftMargin = dp(ctx, 16f).toInt()
             rightMargin = dp(ctx, 16f).toInt()
-            topMargin = springParent.top + origPadTop + dp(ctx, 6f).toInt()
         }
         hostParent.addView(card, lp)
 
-        val syncPos = {
-            val offset = getVerticalScrollOffset(scrollHeaders)
-            card.translationY = -offset.toFloat()
-            val alpha = (1f - (offset / dp(ctx, 110f))).coerceIn(0f, 1f)
-            card.alpha = alpha
-            card.visibility = if (alpha <= 0.02f) View.INVISIBLE else View.VISIBLE
-        }
-
-        scrollHeaders.viewTreeObserver.addOnScrollChangedListener { syncPos() }
-        scrollHeaders.post {
-            val updatedTop = springParent.top + origPadTop + dp(ctx, 6f).toInt()
-            (card.layoutParams as? ViewGroup.MarginLayoutParams)?.let { mlp ->
-                if (mlp.topMargin != updatedTop) {
-                    mlp.topMargin = updatedTop
-                    card.layoutParams = mlp
-                }
-            }
-            syncPos()
-        }
+        bindHeaderCardToRecyclerFirstChild(scrollHeaders, card, gapPx)
     }
 
     private fun injectSubPageHeroCard(
@@ -524,14 +575,22 @@ object IosSettingsStyler {
         title: String,
         description: String,
         centered: Boolean,
-        footerCaption: String?
+        isBluetooth: Boolean
     ) {
         val parent = rv.parent as? ViewGroup ?: return
         val hostParent = (parent.parent as? ViewGroup) ?: parent
 
         val cardTag = "ios_sub_hero_${title.lowercase()}"
         val existing = hostParent.findViewWithTag<View>(cardTag)
-        if (existing != null && existing.getTag(TAG_SUB_HERO_DARK) == dark) return
+        if (existing != null && existing.getTag(TAG_SUB_HERO_DARK) == dark) {
+            // Update smart Bluetooth discoverable caption visibility dynamically!
+            if (isBluetooth) {
+                val cap = existing.findViewWithTag<View>("bt_discoverable_caption")
+                val btOn = isBluetoothCurrentlyEnabled(ctx, rv)
+                cap?.visibility = if (btOn) View.VISIBLE else View.GONE
+            }
+            return
+        }
         if (existing != null) hostParent.removeView(existing)
 
         val origPadTop = (rv.getTag(TAG_ORIG_PAD_TOP) as? Int) ?: rv.paddingTop.also {
@@ -542,7 +601,6 @@ object IosSettingsStyler {
             tag = cardTag
             setTag(TAG_SUB_HERO_DARK, dark)
             orientation = LinearLayout.VERTICAL
-            translationZ = dp(ctx, 2f)
         }
 
         val card = LinearLayout(ctx).apply {
@@ -601,13 +659,16 @@ object IosSettingsStyler {
 
         wrapper.addView(card)
 
-        if (footerCaption != null) {
+        // Smart Bluetooth discoverable caption: ONLY visible when Bluetooth is actually ON!
+        if (isBluetooth) {
+            val btOn = isBluetoothCurrentlyEnabled(ctx, rv)
             wrapper.addView(TextView(ctx).apply {
-                tag = "ios_sub_hero_text"
-                text = footerCaption
+                tag = "bt_discoverable_caption"
+                text = "This iPhone is discoverable as \"${IosNameMapper.DEVICE_MODEL_NAME}\" while Bluetooth Settings is open."
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                 setTextColor(IOS_GRAY_VALUE)
                 setPadding(dp(ctx, 12f).toInt(), dp(ctx, 8f).toInt(), dp(ctx, 12f).toInt(), 0)
+                visibility = if (btOn) View.VISIBLE else View.GONE
             })
         }
 
@@ -617,40 +678,21 @@ object IosSettingsStyler {
         ).apply {
             leftMargin = dp(ctx, 16f).toInt()
             rightMargin = dp(ctx, 16f).toInt()
-            topMargin = parent.top + origPadTop + dp(ctx, 6f).toInt()
         }
         hostParent.addView(wrapper, lp)
 
-        // Lock RecyclerView top padding to the EXACT measured height of wrapper + 16dp gap
-        // so the Wi-Fi / Bluetooth toggle switch row is ALWAYS 100% visible right below!
-        val fallbackHeroH = dp(ctx, if (footerCaption != null) 226f else 196f).toInt()
-        lockMinTopPadding(rv, origPadTop + fallbackHeroH)
+        val gapPx = dp(ctx, 14f).toInt()
+        val fallbackH = dp(ctx, 198f).toInt()
+        lockMinTopPadding(rv, origPadTop + fallbackH + gapPx)
 
         wrapper.post {
             val realH = wrapper.height
             if (realH > 0) {
-                lockMinTopPadding(rv, origPadTop + realH + dp(ctx, 18f).toInt())
+                lockMinTopPadding(rv, origPadTop + realH + gapPx + dp(ctx, 4f).toInt())
             }
         }
 
-        val syncPos = {
-            val offset = getVerticalScrollOffset(rv)
-            wrapper.translationY = -offset.toFloat()
-            val alpha = (1f - (offset / dp(ctx, 160f))).coerceIn(0f, 1f)
-            wrapper.alpha = alpha
-            wrapper.visibility = if (alpha <= 0.02f) View.INVISIBLE else View.VISIBLE
-        }
-        rv.viewTreeObserver.addOnScrollChangedListener { syncPos() }
-        rv.post {
-            val updatedTop = parent.top + origPadTop + dp(ctx, 6f).toInt()
-            (wrapper.layoutParams as? ViewGroup.MarginLayoutParams)?.let { mlp ->
-                if (mlp.topMargin != updatedTop) {
-                    mlp.topMargin = updatedTop
-                    wrapper.layoutParams = mlp
-                }
-            }
-            syncPos()
-        }
+        bindHeaderCardToRecyclerFirstChild(rv, wrapper, gapPx)
     }
 
     private fun attachRecyclerWatcher(
@@ -669,6 +711,12 @@ object IosSettingsStyler {
                     val currentDark = isDarkMode(ctx)
                     child.post {
                         styleSettingsRow(child, ctx, currentDark, isMainSettings, isWifiPage, isBluetoothPage)
+                    }
+                    // Extra delayed check for async Wi-Fi connected card binding
+                    if (isWifiPage || isBluetoothPage) {
+                        child.postDelayed({
+                            styleSettingsRow(child, ctx, isDarkMode(ctx), isMainSettings, isWifiPage, isBluetoothPage)
+                        }, 160L)
                     }
                 }
             }
@@ -743,19 +791,20 @@ object IosSettingsStyler {
                     }
                 }
                 is ImageView -> {
+                    val idName = safeResourceEntryName(ctx, v.id)
+                    if (idName.contains("refresh") || idName.contains("scan") || idName.contains("progress") ||
+                        vCls.contains("Progress")
+                    ) {
+                        return@collectRowElements
+                    }
                     if (v.visibility == View.VISIBLE) {
                         allImages.add(v)
                     }
-                    val idName = safeResourceEntryName(ctx, v.id)
                     val w = v.layoutParams?.width ?: v.width
                     if (idName.contains("arrow") || idName.contains("right") || idName.contains("chevron") ||
                         idName.contains("detail") || idName.contains("info") || idName.contains("preference_detail")
                     ) {
                         rightArrowIcon = v
-                    } else if (idName.contains("refresh") || idName.contains("scan") || idName.contains("progress") ||
-                        vCls.contains("Progress")
-                    ) {
-                        // Never touch refresh/progress icons
                     } else if (idName == "icon" && (w <= 0 || w < dp(ctx, 52f))) {
                         leadingIcon = v
                     }
@@ -766,14 +815,34 @@ object IosSettingsStyler {
         val titleStr = primaryTitle?.text?.toString()?.trim() ?: ""
         if (titleStr.isEmpty()) return
 
-        // Detect connected Wi-Fi card from ANY TextView inside the row
+        // NEVER treat section headers ("Other Devices", "Other Networks", "My Devices") as device rows!
+        val isSectionHeader = (
+            titleStr.equals("Other Networks", ignoreCase = true) ||
+                titleStr.equals("My Devices", ignoreCase = true) ||
+                titleStr.equals("Other Devices", ignoreCase = true) ||
+                titleStr.equals("More Settings", ignoreCase = true) ||
+                titleStr.equals("Display & Wake", ignoreCase = true) ||
+                titleStr.equals("Customize", ignoreCase = true)
+            )
+
+        if (isSectionHeader) {
+            row.setBackgroundColor(Color.TRANSPARENT)
+            primaryTitle?.let { tv ->
+                tv.isAllCaps = false
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                tv.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                tv.setTextColor(IOS_GRAY_LABEL)
+            }
+            return
+        }
+
         val joinedTexts = allTexts.joinToString(" ") { it.text?.toString()?.lowercase() ?: "" }
         val isConnectedWifi = !isMainSettings && (
             joinedTexts.contains("connected") || joinedTexts.contains("checking for internet") ||
                 joinedTexts.contains("no internet") || joinedTexts.contains("متصل")
             )
 
-        // Exact iOS 26 Connected Wi-Fi Row: recursively strip HyperOS giant blue box -> white/dark iOS card + large blue ✓ + blue (i)
+        // Exact iOS 26 Connected Wi-Fi Row: white/dark card + large iOS Blue checkmark (✓) on left + dark lock + iOS Blue (i) on right
         if (isConnectedWifi && (isWifiPage || allImages.isNotEmpty())) {
             stripNestedBackgrounds(row)
             row.background = GradientDrawable().apply {
@@ -785,55 +854,53 @@ object IosSettingsStyler {
                 tv.setTextColor(if (idx == 0) primaryColor else IOS_GRAY_VALUE)
             }
 
-            // Leftmost icon -> crisp large iOS Blue checkmark (✓); middle lock/signal -> dark tint; rightmost -> iOS Blue (i)
-            val orderedImages = allImages.filter { it.width >= 0 }.sortedBy { it.left }
-            if (orderedImages.isNotEmpty()) {
-                val leftIv = orderedImages.first()
-                leftIv.clearColorFilter()
-                leftIv.setImageDrawable(IosCheckmarkDrawable(IOS_BLUE))
-                val checkSize = dp(ctx, 24f).toInt()
-                leftIv.layoutParams?.let { lp ->
-                    if (lp.width > 0 && lp.height > 0) {
-                        lp.width = checkSize
-                        lp.height = checkSize
-                        leftIv.layoutParams = lp
-                    }
+            // Inject or update a real crisp blue checkmark ImageView on the left of the row!
+            val leftIcon = leadingIcon ?: allImages.minByOrNull { it.left }
+            if (leftIcon != null) {
+                leftIcon.clearColorFilter()
+                leftIcon.setImageDrawable(IosCheckmarkDrawable(IOS_BLUE))
+                leftIcon.visibility = View.VISIBLE
+                val checkPx = dp(ctx, 24f).toInt()
+                leftIcon.layoutParams?.let { lp ->
+                    lp.width = checkPx
+                    lp.height = checkPx
+                    leftIcon.layoutParams = lp
                 }
             }
-            if (orderedImages.size >= 2) {
-                val rightIv = orderedImages.last()
+
+            // Rightmost icon -> crisp iOS Blue (i) info circle; middle icons (lock/signal) -> dark charcoal
+            val sortedImgs = allImages.sortedBy { it.left }
+            if (sortedImgs.size >= 2) {
+                val rightIv = sortedImgs.last()
                 rightIv.clearColorFilter()
                 rightIv.setImageDrawable(IosInfoCircleDrawable(IOS_BLUE))
-                val infoSize = dp(ctx, 24f).toInt()
+                val infoPx = dp(ctx, 24f).toInt()
                 rightIv.layoutParams?.let { lp ->
-                    if (lp.width > 0 && lp.height > 0) {
-                        lp.width = infoSize
-                        lp.height = infoSize
-                        rightIv.layoutParams = lp
-                    }
+                    lp.width = infoPx
+                    lp.height = infoPx
+                    rightIv.layoutParams = lp
                 }
-                // Middle icons (e.g. lock) -> dark charcoal in Light Mode / white in Dark Mode
-                for (i in 1 until orderedImages.size - 1) {
-                    orderedImages[i].setColorFilter(if (dark) Color.WHITE else Color.parseColor("#1C1C1E"))
+                for (i in 1 until sortedImgs.size - 1) {
+                    sortedImgs[i].setColorFilter(if (dark) Color.WHITE else Color.parseColor("#1C1C1E"))
                 }
             }
             return
         }
 
-        // Exact iOS 26 Wi-Fi networks & Bluetooth devices -> rightmost icon becomes crisp iOS Blue (i) circle!
+        // Wi-Fi networks & Bluetooth devices -> rightmost arrow becomes crisp iOS Blue (i) circle
         if ((isWifiPage || isBluetoothPage) && !hasSwitchOrControl && allImages.isNotEmpty()) {
             val isNetworkOrDevice = leadingIcon != null || joinedTexts.contains("saved") ||
-                joinedTexts.contains("connecting") || joinedTexts.contains("paired") || allImages.size >= 2
+                joinedTexts.contains("connecting") || joinedTexts.contains("paired")
             if (isNetworkOrDevice && titleStr != "Other..." && titleStr != "More Options" && titleStr != "Connectivity Assist") {
                 val targetInfoIv = rightArrowIcon ?: allImages.maxByOrNull { it.left }
                 if (targetInfoIv != null && targetInfoIv != leadingIcon) {
                     targetInfoIv.clearColorFilter()
                     targetInfoIv.setImageDrawable(IosInfoCircleDrawable(IOS_BLUE))
-                    val infoSize = dp(ctx, 24f).toInt()
+                    val infoPx = dp(ctx, 24f).toInt()
                     targetInfoIv.layoutParams?.let { lp ->
                         if (lp.width > 0 && lp.height > 0) {
-                            lp.width = infoSize
-                            lp.height = infoSize
+                            lp.width = infoPx
+                            lp.height = infoPx
                             targetInfoIv.layoutParams = lp
                         }
                     }
@@ -841,20 +908,17 @@ object IosSettingsStyler {
             }
         }
 
-        // Exact iOS 26 Section Headers (Title Case, #6E6E73, 14sp medium, transparent)
-        val isCategoryHeader = (
+        // Generic compact category headers
+        val isCompactHeader = (
             leadingIcon == null &&
                 !hasSwitchOrControl &&
                 rightArrowIcon == null &&
                 secondaryText == null &&
                 titleStr != "Other..." &&
                 titleStr != "أخرى..." &&
-                (titleStr == "Other Networks" || titleStr == "My Devices" || titleStr == "Other Devices" ||
-                    titleStr == "More Settings" || titleStr == "Display & Wake" || titleStr == "Customize" ||
-                    row.height in 1..dp(ctx, 48f).toInt())
+                row.height in 1..dp(ctx, 46f).toInt()
             )
-
-        if (isCategoryHeader) {
+        if (isCompactHeader) {
             row.setBackgroundColor(Color.TRANSPARENT)
             primaryTitle?.let { tv ->
                 tv.isAllCaps = false
@@ -919,7 +983,6 @@ object IosSettingsStyler {
         }
     }
 
-    /** Recursively removes HyperOS's multi-layer solid blue backgrounds inside the connected Wi-Fi row. */
     private fun stripNestedBackgrounds(view: View) {
         if (view is ViewGroup) {
             for (i in 0 until view.childCount) {
@@ -955,7 +1018,6 @@ object IosSettingsStyler {
         }
     }
 
-    /** Exact iOS 26 Apple Account dotted blue halo ring + Z center monogram. */
     private class IosAppleAccountAvatarDrawable : Drawable() {
         private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         private val centerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -999,7 +1061,6 @@ object IosSettingsStyler {
         override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
 
-    /** Crisp iOS Blue (i) info button drawable for Wi-Fi networks & Bluetooth devices. */
     private class IosInfoCircleDrawable(private val accent: Int) : Drawable() {
         private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = accent
@@ -1033,7 +1094,6 @@ object IosSettingsStyler {
         override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
 
-    /** Crisp large iOS Blue checkmark (✓) drawable for the active connected Wi-Fi network. */
     private class IosCheckmarkDrawable(private val accent: Int) : Drawable() {
         private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = accent
@@ -1048,11 +1108,11 @@ object IosSettingsStyler {
             val side = minOf(b.width(), b.height()).toFloat()
             val cx = b.centerX().toFloat()
             val cy = b.centerY().toFloat()
-            p.strokeWidth = (side * 0.12f).coerceAtLeast(3.6f)
+            p.strokeWidth = (side * 0.13f).coerceAtLeast(4.0f)
             val path = Path().apply {
-                moveTo(cx - side * 0.30f, cy + side * 0.02f)
-                lineTo(cx - side * 0.07f, cy + side * 0.27f)
-                lineTo(cx + side * 0.33f, cy - side * 0.25f)
+                moveTo(cx - side * 0.32f, cy + side * 0.02f)
+                lineTo(cx - side * 0.07f, cy + side * 0.28f)
+                lineTo(cx + side * 0.35f, cy - side * 0.26f)
             }
             canvas.drawPath(path, p)
         }
