@@ -2,6 +2,7 @@ package com.zeyad.iosliquidsettings
 
 import android.app.Activity
 import android.bluetooth.BluetoothManager
+import android.net.wifi.WifiManager
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
@@ -126,6 +127,32 @@ object IosSettingsStyler {
                 }
             }, 220L)
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun getActiveWifiSsid(ctx: Context): String? {
+        return try {
+            val wm = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return null
+            if (!wm.isWifiEnabled) return null
+            val raw = wm.connectionInfo?.ssid?.trim() ?: return null
+            val cleaned = raw.removePrefix(""").removeSuffix(""").trim()
+            if (cleaned.isEmpty() || cleaned.equals("<unknown ssid>", ignoreCase = true) || cleaned == "0x") null else cleaned
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun isConnectedWifiSubtitle(lower: String): Boolean {
+        return lower.contains("tap to share password") ||
+            lower.contains("share password") ||
+            lower.contains("انقر لمشاركة كلمة المرور") ||
+            lower.contains("مشاركة كلمة المرور") ||
+            lower.contains("connected") ||
+            lower.contains("checking for internet") ||
+            lower.contains("no internet") ||
+            lower.contains("limited connection") ||
+            lower.contains("sign in to network") ||
+            lower.contains("متصل")
     }
 
     private fun isBluetoothCurrentlyEnabled(ctx: Context, root: View): Boolean {
@@ -807,7 +834,7 @@ object IosSettingsStyler {
                     val currentDark = isDarkMode(ctx)
                     for (i in 0 until rv.childCount) {
                         val child = rv.getChildAt(i)
-                        if (needsSubPageRestyle(child)) {
+                        if (needsSubPageRestyle(child, ctx, isWifiPage)) {
                             styleSettingsRow(child, ctx, currentDark, isMainSettings, isWifiPage, isBluetoothPage)
                         }
                     }
@@ -822,28 +849,25 @@ object IosSettingsStyler {
      * Fast O(1)-ish check: returns true if a Wi-Fi/BT row was rebound by HyperOS
      * (e.g., background overwritten back to Xiaomi's blue drawable, or right arrow reset).
      */
-    private fun needsSubPageRestyle(row: View): Boolean {
+    private fun needsSubPageRestyle(row: View, ctx: Context, isWifiPage: Boolean): Boolean {
         val taggedBg = row.getTag(TAG_IOS_CONNECTED_BG)
         if (taggedBg != null && row.background !== taggedBg) return true
-        // Quick scan for freshly bound connected text or un-styled right arrow
-        if (row is ViewGroup) {
-            return scanNeedsRestyle(row, taggedBg != null)
-        }
-        return false
-    }
-
-    private fun scanNeedsRestyle(view: View, alreadyTaggedConnected: Boolean): Boolean {
-        if (view is TextView) {
-            val t = view.text?.toString()?.lowercase() ?: ""
-            if (!alreadyTaggedConnected && (t.contains("connected") || t.contains("no internet") || t.contains("متصل"))) {
-                return true
+        val activeSsid = if (isWifiPage) getActiveWifiSsid(ctx) else null
+        var hasConnSignal = false
+        var hasStaleCheckmark = false
+        collectRowElements(row) { v ->
+            if (v is TextView) {
+                val raw = v.text?.toString()?.trim() ?: ""
+                val lower = raw.lowercase()
+                if (isConnectedWifiSubtitle(lower) || (activeSsid != null && raw == activeSsid)) {
+                    hasConnSignal = true
+                }
+            } else if (v is ImageView && v.drawable is IosCheckmarkDrawable) {
+                hasStaleCheckmark = true
             }
         }
-        if (view is ViewGroup) {
-            for (i in 0 until view.childCount) {
-                if (scanNeedsRestyle(view.getChildAt(i), alreadyTaggedConnected)) return true
-            }
-        }
+        if (hasConnSignal && taggedBg == null) return true
+        if (!hasConnSignal && (taggedBg != null || hasStaleCheckmark)) return true
         return false
     }
 
@@ -936,6 +960,8 @@ object IosSettingsStyler {
         val isSectionHeader = (
             titleStr.equals("Other Networks", ignoreCase = true) ||
                 titleStr.equals("Available networks", ignoreCase = true) ||
+                titleStr.equals("Saved networks", ignoreCase = true) ||
+                titleStr.equals("My Networks", ignoreCase = true) ||
                 titleStr.equals("My Devices", ignoreCase = true) ||
                 titleStr.equals("Paired devices", ignoreCase = true) ||
                 titleStr.equals("Other Devices", ignoreCase = true) ||
@@ -958,10 +984,26 @@ object IosSettingsStyler {
         }
 
         val joinedTexts = allTexts.joinToString(" ") { it.text?.toString()?.lowercase() ?: "" }
-        val isConnectedWifi = !isMainSettings && (
-            joinedTexts.contains("connected") || joinedTexts.contains("checking for internet") ||
-                joinedTexts.contains("no internet") || joinedTexts.contains("متصل")
+        val activeSsid = if (isWifiPage) getActiveWifiSsid(ctx) else null
+        val isConnectedWifi = !isMainSettings && !hasSwitchOrControl && (
+            isConnectedWifiSubtitle(joinedTexts) ||
+                (activeSsid != null && titleStr == activeSsid)
             )
+
+        // CRITICAL: If this row is NOT actually connected (e.g. moved to Saved networks or recycled),
+        // strip any stale blue checkmark immediately so only the REAL connected network has ✓!
+        if (!isConnectedWifi) {
+            if (row.getTag(TAG_IOS_CONNECTED_BG) != null) {
+                row.setTag(TAG_IOS_CONNECTED_BG, null)
+            }
+            for (iv in allImages) {
+                if (iv.drawable is IosCheckmarkDrawable) {
+                    val wifiColor = if (dark) Color.parseColor("#AEAEB2") else Color.parseColor("#6E6E73")
+                    iv.clearColorFilter()
+                    iv.setImageDrawable(IosMiniWifiDrawable(wifiColor, dp(ctx, 20f).toInt()))
+                }
+            }
+        }
 
         val checkPx = dp(ctx, 22f).toInt()
         val infoPx = dp(ctx, 22f).toInt()
@@ -1318,6 +1360,43 @@ object IosSettingsStyler {
 
         override fun setAlpha(alpha: Int) { p.alpha = alpha }
         override fun setColorFilter(cf: ColorFilter?) { p.colorFilter = cf }
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
+    private class IosMiniWifiDrawable(
+        private val color: Int,
+        private val intrinsicPx: Int
+    ) : Drawable() {
+        private val arcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = this@IosMiniWifiDrawable.color
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+        }
+        private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = this@IosMiniWifiDrawable.color
+            style = Paint.Style.FILL
+        }
+
+        override fun getIntrinsicWidth(): Int = intrinsicPx
+        override fun getIntrinsicHeight(): Int = intrinsicPx
+
+        override fun draw(canvas: Canvas) {
+            val b = bounds
+            if (b.width() <= 0 || b.height() <= 0) return
+            val side = minOf(b.width(), b.height()).toFloat()
+            val cx = b.centerX().toFloat()
+            val cy = b.bottom - side * 0.22f
+            arcPaint.strokeWidth = (side * 0.11f).coerceAtLeast(2.2f)
+            for (rad in floatArrayOf(side * 0.54f, side * 0.34f)) {
+                val oval = android.graphics.RectF(cx - rad, cy - rad, cx + rad, cy + rad)
+                canvas.drawArc(oval, -135f, 90f, false, arcPaint)
+            }
+            canvas.drawCircle(cx, cy, (side * 0.095f).coerceAtLeast(2.0f), dotPaint)
+        }
+
+        override fun setAlpha(alpha: Int) { arcPaint.alpha = alpha; dotPaint.alpha = alpha }
+        override fun setColorFilter(cf: ColorFilter?) { arcPaint.colorFilter = cf; dotPaint.colorFilter = cf }
         @Deprecated("Deprecated in Java")
         override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
