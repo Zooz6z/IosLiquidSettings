@@ -135,7 +135,7 @@ object IosSettingsStyler {
             val wm = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return null
             if (!wm.isWifiEnabled) return null
             val raw = wm.connectionInfo?.ssid?.trim() ?: return null
-            val cleaned = raw.removePrefix(""").removeSuffix(""").trim()
+            val cleaned = raw.trim().trim('"').trim()
             if (cleaned.isEmpty() || cleaned.equals("<unknown ssid>", ignoreCase = true) || cleaned == "0x") null else cleaned
         } catch (_: Throwable) {
             null
@@ -852,22 +852,50 @@ object IosSettingsStyler {
     private fun needsSubPageRestyle(row: View, ctx: Context, isWifiPage: Boolean): Boolean {
         val taggedBg = row.getTag(TAG_IOS_CONNECTED_BG)
         if (taggedBg != null && row.background !== taggedBg) return true
+        val dark = isDarkMode(ctx)
         val activeSsid = if (isWifiPage) getActiveWifiSsid(ctx) else null
         var hasConnSignal = false
         var hasStaleCheckmark = false
+        var hasInvisibleWhiteTitle = false
+        var hasUnstyledRightArrow = false
+        var isUtilityOrHeader = false
+        var imgCount = 0
+
         collectRowElements(row) { v ->
             if (v is TextView) {
                 val raw = v.text?.toString()?.trim() ?: ""
                 val lower = raw.lowercase()
+                val idName = safeResourceEntryName(ctx, v.id)
+                if (lower == "wi-fi" || lower == "connectivity assist" || lower == "other..." ||
+                    lower == "more options" || lower == "other networks" || lower == "saved networks" ||
+                    lower == "more settings" || lower == "bluetooth" || lower == "name" ||
+                    lower == "other devices" || lower == "my devices" || lower.startsWith("rarely used")
+                ) {
+                    isUtilityOrHeader = true
+                }
                 if (isConnectedWifiSubtitle(lower) || (activeSsid != null && raw == activeSsid)) {
                     hasConnSignal = true
                 }
-            } else if (v is ImageView && v.drawable is IosCheckmarkDrawable) {
-                hasStaleCheckmark = true
+                if (idName == "title" && !dark && v.currentTextColor == Color.WHITE) {
+                    hasInvisibleWhiteTitle = true
+                }
+            } else if (v is ImageView && v.visibility == View.VISIBLE) {
+                imgCount++
+                if (v.drawable is IosCheckmarkDrawable) {
+                    hasStaleCheckmark = true
+                }
+                val idName = safeResourceEntryName(ctx, v.id)
+                if ((idName.contains("arrow") || idName.contains("right") || idName.contains("chevron") ||
+                        idName.contains("detail") || idName.contains("info")) &&
+                    v.drawable !is IosInfoCircleDrawable
+                ) {
+                    hasUnstyledRightArrow = true
+                }
             }
         }
-        if (hasConnSignal && taggedBg == null) return true
+        if (hasConnSignal && (taggedBg == null || hasInvisibleWhiteTitle)) return true
         if (!hasConnSignal && (taggedBg != null || hasStaleCheckmark)) return true
+        if (!isUtilityOrHeader && imgCount >= 2 && hasUnstyledRightArrow) return true
         return false
     }
 
@@ -1020,12 +1048,20 @@ object IosSettingsStyler {
             row.setTag(TAG_IOS_CONNECTED_BG, cardBg)
 
             val exactRowH = dp(ctx, 54f).toInt()
-            row.minimumHeight = exactRowH
-            row.setPadding(row.paddingLeft, 0, row.paddingRight, 0)
+            var layoutChanged = false
+            if (row.minimumHeight != exactRowH) {
+                row.minimumHeight = exactRowH
+                layoutChanged = true
+            }
+            if (row.paddingTop != 0 || row.paddingBottom != 0) {
+                row.setPadding(row.paddingLeft, 0, row.paddingRight, 0)
+                layoutChanged = true
+            }
             row.layoutParams?.let { lp ->
                 if (lp.height != exactRowH) {
                     lp.height = exactRowH
                     row.layoutParams = lp
+                    layoutChanged = true
                 }
             }
             if (row is ViewGroup) {
@@ -1033,9 +1069,11 @@ object IosSettingsStyler {
                 fun flattenVerticalPadding(vg: ViewGroup) {
                     for (i in 0 until vg.childCount) {
                         val child = vg.getChildAt(i)
-                        child.minimumHeight = 0
+                        if (child.minimumHeight != 0) child.minimumHeight = 0
                         if (child is ViewGroup) {
-                            child.setPadding(child.paddingLeft, 0, child.paddingRight, 0)
+                            if (child.paddingTop != 0 || child.paddingBottom != 0) {
+                                child.setPadding(child.paddingLeft, 0, child.paddingRight, 0)
+                            }
                             if (child is LinearLayout) child.gravity = Gravity.CENTER_VERTICAL
                             flattenVerticalPadding(child)
                         }
@@ -1043,28 +1081,37 @@ object IosSettingsStyler {
                 }
                 flattenVerticalPadding(row)
             }
-            row.requestLayout()
 
             val primaryColor = if (dark) Color.WHITE else Color.parseColor("#000000")
-            allTexts.forEachIndexed { idx, tv ->
-                if (idx == 0) {
-                    tv.visibility = View.VISIBLE
-                    tv.setTextColor(primaryColor)
+            val titleTv = primaryTitle ?: allTexts.firstOrNull()
+            for (tv in allTexts) {
+                if (tv === titleTv) {
+                    if (tv.visibility != View.VISIBLE) tv.visibility = View.VISIBLE
+                    if (tv.currentTextColor != primaryColor) tv.setTextColor(primaryColor)
                     tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
                     tv.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
                     tv.gravity = Gravity.CENTER_VERTICAL or Gravity.START
                     tv.includeFontPadding = false
-                    tv.setPadding(tv.paddingLeft, 0, tv.paddingRight, 0)
+                    if (tv.paddingTop != 0 || tv.paddingBottom != 0) {
+                        tv.setPadding(tv.paddingLeft, 0, tv.paddingRight, 0)
+                    }
                     (tv.layoutParams as? ViewGroup.MarginLayoutParams)?.let { mlp ->
-                        mlp.topMargin = 0
-                        mlp.bottomMargin = 0
-                        if (mlp is LinearLayout.LayoutParams) mlp.gravity = Gravity.CENTER_VERTICAL
-                        tv.layoutParams = mlp
+                        if (mlp.topMargin != 0 || mlp.bottomMargin != 0) {
+                            mlp.topMargin = 0
+                            mlp.bottomMargin = 0
+                            if (mlp is LinearLayout.LayoutParams) mlp.gravity = Gravity.CENTER_VERTICAL
+                            tv.layoutParams = mlp
+                            layoutChanged = true
+                        }
                     }
                 } else {
-                    tv.visibility = View.GONE
+                    if (tv.visibility != View.GONE) {
+                        tv.visibility = View.GONE
+                        layoutChanged = true
+                    }
                 }
             }
+            if (layoutChanged) row.requestLayout()
 
             val leftIcon = leadingIcon ?: allImages.minByOrNull { it.left }
             if (leftIcon != null) {
