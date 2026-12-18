@@ -4,7 +4,7 @@
         android:label="iOS Liquid Settings"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
         <meta-data android:name="xposedmodule" android:value="true" />
-        <meta-data android:name="xposeddescription" android:value="iOS 26 Liquid Glass Suite for HyperOS 4: Settings Overhaul, Status Bar, 5G Indicator, and Liquid Glass Web UI Control Center" />
+        <meta-data android:name="xposeddescription" android:value="iOS 26 Liquid Glass Settings Overhaul for HyperOS 4 (Zeyad 18 Pro Max, 24 GB RAM, 1 TB Storage, SF Symbols, Wi-Fi and Bluetooth)" />
         <meta-data android:name="xposedminversion" android:value="93" />
         <meta-data android:name="xposedsharedprefs" android:value="true" />
         <meta-data android:name="xposedscope" android:resource="@array/xposed_scope" />

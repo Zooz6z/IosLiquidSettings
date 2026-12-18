@@ -220,7 +220,7 @@ object IosNameMapper {
                 (key.contains("+") || key.matches(Regex("^\\d+(\\.\\d+)?\\s*gb.*$")))) ||
             key.contains("lpddr")
         ) {
-            return "24 GB Unified"
+            return "24 GB"
         }
 
         // 6. Hardware & Specs: Model code, Modem Firmware, Darwin Kernel, CPU, OS, Device Name

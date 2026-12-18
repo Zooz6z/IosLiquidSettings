@@ -14,7 +14,6 @@ class HookEntry : IXposedHookLoadPackage {
 
     companion object {
         private const val SETTINGS_PKG = "com.android.settings"
-        private const val SYSTEMUI_PKG = "com.android.systemui"
         private val inRename = ThreadLocal.withInitial { false }
 
         fun isMainSettingsContext(context: Context?): Boolean {
@@ -32,15 +31,9 @@ class HookEntry : IXposedHookLoadPackage {
     }
 
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
-        when (lpparam.packageName) {
-            SETTINGS_PKG -> {
-                hookSettingsNames()
-                hookSettingsActivities()
-            }
-            SYSTEMUI_PKG -> {
-                IosStatusBarHook.init(lpparam)
-            }
-        }
+        if (lpparam.packageName != SETTINGS_PKG) return
+        hookSettingsNames()
+        hookSettingsActivities()
     }
 
     private fun hookSettingsNames() {

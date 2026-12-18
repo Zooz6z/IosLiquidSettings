@@ -11,8 +11,8 @@ android {
         applicationId = "com.zeyad.iosliquidsettings"
         minSdk = 31
         targetSdk = 35
-        versionCode = 12
-        versionName = "5.1"
+        versionCode = 14
+        versionName = "5.3"
     }
 
     buildTypes {
